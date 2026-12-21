@@ -26,6 +26,24 @@ whole clock storage**. Fitting iOS 12 requires pruning at least ~0.4 GiB just to
 match the eMMC, and far more to leave a data volume and app space. A full
 genuine iOS 12 installation cannot fit.
 
+### Pruning budget (measured, CI run 50895271733)
+
+| Path | Size | Prunable? |
+|---|---|---|
+| `System/Library/Caches` (dyld shared cache) | 1.2 GiB | **No** - `libSystem.B.dylib` does not exist standalone; dyld needs the cache |
+| `System/Library/PrivateFrameworks` | 931 MiB | Partly - many are needed by SpringBoard/daemons |
+| `System/Library/Frameworks` | 237 MiB | Mostly needed |
+| `System/Library/LinguisticData` | 380 MiB | Yes (keep English) |
+| `System/Library/Fonts` | 261 MiB | Mostly (keep UI fonts) |
+| `System/Library/PreinstalledAssets` | 178 MiB | Yes |
+| `*.lproj` language resources (51,906 dirs) | 546 MiB | Yes - keep `en`/`Base` |
+| `Applications` | 92 MiB | Yes |
+
+Keeping the shared cache and pruning the above gives a rough floor near
+**2.9 GiB**. Against the 3.73 GiB eMMC that leaves ~0.8 GiB before boot-chain
+partitions and the data volume: tight, but potentially enough for a minimal
+root. The measured result is produced by `tools/prune_ios12.sh`.
+
 Notes:
 
 - The APFS container can be larger than the used data; it is a partition
