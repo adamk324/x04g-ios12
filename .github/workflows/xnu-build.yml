@@ -55,6 +55,8 @@ jobs:
           KS="$KDK/System/Library/KernelSupport"
           ls "$PRIV" | head -20
           ls "$KS" | head -20
+          find "$KDK" \( -name 'firehose_buffer_private.h' -o -name 'libfirehose*' \) \
+            | head -20 | tee "$GITHUB_WORKSPACE/kdk-find.txt"
           sudo mkdir -p "$SDKROOT/usr/local/include" "$SDKROOT/usr/local/lib"
           sudo ln -sfn "$PRIV" "$SDKROOT/usr/local/include/kernel"
           sudo ln -sfn "$KS" "$SDKROOT/usr/local/lib/kernel"
@@ -88,6 +90,8 @@ jobs:
         run: |
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
+          echo "---- KDK firehose lookup"
+          cat ../kdk-find.txt 2>/dev/null || true
           set +e
           make $KEEP_GOING \
             BUILD_WERROR=0 \

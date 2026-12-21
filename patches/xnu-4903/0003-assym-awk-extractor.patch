@@ -1,5 +1,5 @@
 diff --git a/osfmk/conf/Makefile.template b/osfmk/conf/Makefile.template
-index d296cb6..775e4a0 100644
+index d296cb6..63f8adc 100644
 --- a/osfmk/conf/Makefile.template
 +++ b/osfmk/conf/Makefile.template
 @@ -166,7 +166,14 @@ genassym.o: $(SOURCE_DIR)/$(COMPONENT)/$(GENASSYM_LOCATION)/genassym.c
@@ -9,9 +9,9 @@ index d296cb6..775e4a0 100644
 -	$(_v)sed -e '/^[[:space:]]*DEFINITION__define__/!d;{N;s/\n//;}' -e 's/^[[:space:]]*DEFINITION__define__\([^:]*\):.*ascii.*\"[\$$]*\([-0-9\#]*\)\".*$$/#define \1 \2/' -e 'p'  -e 's/#//2' -e 's/^[[:space:]]*#define \([A-Za-z0-9_]*\)[[:space:]]*[\$$#]*\([-0-9]*\).*$$/#define \1_NUM \2/' genassym.o > $@
 +	$(_v)awk '\
 +	/^[[:space:]]*DEFINITION__define__/ { name=$$1; sub(/^DEFINITION__define__/,"",name); sub(/:.*$$/,"",name); want=1; next } \
-+	want && /\.(ascii|byte)/ { val=$$0; \
++	want && /^[[:space:]]*\.(ascii|byte|short|long|quad|word)/ { val=$$0; \
 +	  if (val ~ /ascii/) { sub(/^.*ascii[[:space:]]*\"/,"",val); sub(/\".*$$/,"",val) } \
-+	  else { sub(/^.*\.byte[[:space:]]*/,"",val); sub(/[[:space:];].*$$/,"",val) } \
++	  else { sub(/^.*\.(byte|short|long|quad|word)[[:space:]]*/,"",val); sub(/[[:space:];].*$$/,"",val) } \
 +	  gsub(/^[$$#]+/,"",val); \
 +	  if (!(name in seen)) { print "#define " name " " val; print "#define " name "_NUM " val; seen[name]=1 } want=0 } \
 +	' genassym.o > $@
