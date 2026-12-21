@@ -24,11 +24,14 @@ on:
       qemu_test:
         description: "boot the built kernel in QEMU raspi3b via pieboot"
         default: "false"
+      runner_label:
+        description: GitHub-hosted runner label
+        default: macos-latest
 
 jobs:
   build:
     # XNU 4903 is from 2018; expect modern-Xcode breakage and iterate on the log.
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.runner_label || 'macos-latest' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
