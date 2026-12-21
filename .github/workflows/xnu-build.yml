@@ -41,6 +41,25 @@ jobs:
           echo "SDKROOT=$(xcrun --show-sdk-path)"
           echo "ncpu=$(sysctl -n hw.ncpu)"
 
+      - name: Link KDK kernel support into SDK
+        run: |
+          SDKROOT=$(xcrun --show-sdk-path)
+          if ! ls -d /Library/Developer/KDKs/* >/dev/null 2>&1; then
+            echo "NO KDK INSTALLED - closed kernel support headers/libs will be missing"
+            exit 0
+          fi
+          KDK=$(ls -d /Library/Developer/KDKs/*.kdk | sort -V | tail -1)
+          echo "KDK=$KDK"
+          PRIV="$KDK/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders"
+          [ -d "$PRIV" ] || PRIV="$KDK/System/Library/Frameworks/Kernel.framework/PrivateHeaders"
+          KS="$KDK/System/Library/KernelSupport"
+          ls "$PRIV" | head -20
+          ls "$KS" | head -20
+          sudo mkdir -p "$SDKROOT/usr/local/include" "$SDKROOT/usr/local/lib"
+          sudo ln -sfn "$PRIV" "$SDKROOT/usr/local/include/kernel"
+          sudo ln -sfn "$KS" "$SDKROOT/usr/local/lib/kernel"
+          ls -la "$SDKROOT/usr/local/include" "$SDKROOT/usr/local/lib"
+
       - name: Deps
         run: |
           # Xcode no longer ships bison; SETUP/config/Makefile runs
