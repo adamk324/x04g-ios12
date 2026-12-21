@@ -142,7 +142,7 @@ jobs:
 
       - name: QEMU deps
         if: github.event.inputs.qemu_test == 'true'
-        run: brew install qemu llvm
+        run: brew install qemu llvm lld
 
       - name: QEMU boot test
         if: github.event.inputs.qemu_test == 'true'
@@ -150,6 +150,8 @@ jobs:
           K=$(find xnu/BUILD/obj -name 'kernel.development.bcm2837' -not -path '*.dSYM*' | head -1)
           echo "kernel: $K"
           export PATH="$(brew --prefix llvm)/bin:$(brew --prefix qemu)/bin:$PATH"
+          which ld.lld llvm-objcopy qemu-system-aarch64 || true
+          ls -l "$(brew --prefix llvm)/bin/ld.lld" 2>/dev/null || true
           bash tools/qemu_pieboot.sh "$K" out/qemu 25
 
       - name: Collect
