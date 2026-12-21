@@ -1,0 +1,15 @@
+diff --git a/osfmk/prng/random.h b/osfmk/prng/random.h
+index a49b6c7..1505705 100644
+--- a/osfmk/prng/random.h
++++ b/osfmk/prng/random.h
+@@ -54,7 +54,9 @@ extern entropy_data_t EntropyData;
+ /*
+  * Early_random implementation params: */
+ #define EARLY_RANDOM_SEED_SIZE (16)
+-#define EARLY_RANDOM_STATE_STATIC_SIZE (264)
++/* 264 was too small for the NIST HMAC DRBG state in this configuration;
++ * early_random() asserts drbg_info.size <= this. It is a static buffer. */
++#define EARLY_RANDOM_STATE_STATIC_SIZE (2048)
+ 
+ void early_random_cpu_init(int cpu);
+ 
