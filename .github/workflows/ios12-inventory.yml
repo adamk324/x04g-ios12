@@ -1,0 +1,55 @@
+name: ios12-rootfs-inventory
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: iOS version
+        default: "12.5.8"
+      device:
+        description: IPSW device identifier
+        default: iPhone6,1
+
+jobs:
+  inventory:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download root DMG
+        run: |
+          python3 tools/ipsw_download.py \
+            --device "${{ github.event.inputs.device || 'iPhone6,1' }}" \
+            --version "${{ github.event.inputs.version || '12.5.8' }}" \
+            --entry .dmg --out out/root.dmg
+          ls -lh out/root.dmg
+
+      - name: Mount and inventory
+        run: |
+          set -x
+          hdiutil attach -readonly -nobrowse out/root.dmg | tee out/attach.txt
+          ls -la /Volumes
+          for v in /Volumes/*; do
+            [ -d "$v" ] || continue
+            echo "======== $v"
+            df -h "$v" || true
+            echo "---- du -sh"
+            du -sh "$v" 2>/dev/null || true
+            echo "---- du -sx (blocks)"
+            du -sx "$v" 2>/dev/null || true
+            echo "---- top level"
+            ls -la "$v" | head -40 || true
+            echo "---- major trees"
+            du -sh "$v"/System "$v"/usr "$v"/private "$v"/bin "$v"/sbin 2>/dev/null || true
+            echo "---- dyld shared cache"
+            find "$v" -name 'dyld_shared_cache*' -exec ls -lh {} \; 2>/dev/null || true
+            echo "---- key binaries"
+            ls -lh "$v"/sbin/launchd "$v"/usr/lib/dyld 2>/dev/null || true
+          done
+
+      - name: Detach
+        if: always()
+        run: |
+          dev=$(awk 'NR==1{print $1}' out/attach.txt 2>/dev/null)
+          [ -n "$dev" ] && hdiutil detach -force "$dev" || true
