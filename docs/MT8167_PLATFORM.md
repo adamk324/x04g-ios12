@@ -79,6 +79,15 @@ The `mouseos` boot shim is the closest working reference for ADT/boot_args
 creation on MT8167 (XNU 8796). Its serialization logic is version-independent
 enough to study, while its kernel ABI is not.
 
+Source-level detail from XNU 4903: `pe_arm_map_interrupt_controller()`
+(`pexpert/arm/pe_identify_machine.c`) locates a node whose
+`interrupt-controller` property is `"master"` and maps its `reg` property as
+`gPicBase`; it does the same for a node with `device_type = "timer"` into
+`gTimerBase`. The board type is selected by comparing `gPESoCDeviceType`
+against strings such as `"bcm2837-io"`. This means the MT8167 GIC-400 and
+timer windows can be supplied by the shim's ADT (`"mt8167-io"`), instead of
+hardcoding them in the kernel.
+
 ## 5. Risks
 
 - GICv2 driver is new code; XNU's interrupt model assumes AIC-style semantics.
