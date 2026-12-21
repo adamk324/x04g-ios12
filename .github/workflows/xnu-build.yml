@@ -1,5 +1,8 @@
 name: xnu-4903-build
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
