@@ -1,7 +1,7 @@
-# Reference clones and cloned upstream sources
-ios-sweet/
-xnu-4903/
-xnu-8796/
+# Reference clones and cloned upstream sources (root only, not patches/xnu-4903)
+/ios-sweet/
+/xnu-4903/
+/xnu-8796/
 
 # Downloaded/generated firmware artifacts (Apple binaries, device dumps)
 out/
