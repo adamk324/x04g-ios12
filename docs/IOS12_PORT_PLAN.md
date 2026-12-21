@@ -80,6 +80,30 @@ Each milestone is reversible and has a measurable criterion.
 M6 is a go/no-go gate. 1 GiB RAM and 4 GB eMMC are at or below the practical
 floor for a full iOS userland; the expected default is no-go for SpringBoard.
 
+## 4b. UI-first target (2026-12-21)
+
+The user's goal is to see the iOS UI on the X04G screen with a working
+Settings app and a working browser.
+
+Required stack, bottom-up:
+
+1. XNU boots on MT8167 with a console.
+2. HFS+ root + launchd subset.
+3. Display: MT8167 MIPI-DSI (JD9161Z panel, PWM backlight) behind an
+   IOMobileFramebuffer/AppleCLCD-style service.
+4. Window server: backboardd + SpringBoard, with CoreAnimation on the CPU
+   (no GPU driver for the PowerVR GE8300 exists).
+5. Touch: CHSC6440 I²C driver delivering HID digitizer events.
+6. Settings: stock Preferences app plus its daemons/frameworks.
+7. Network for a browser: Wi-Fi/BT (MediaTek CONSYS) has no XNU driver, so the
+   realistic path is USB networking (MUSB peripheral + ECM), then Safari
+   (WebKit) as the stock browser.
+
+Risks: 1 GiB RAM with WebKit and software rendering; 4 GB eMMC leaves almost no
+data volume after a 3.3 GiB pruned root; touch and display drivers are new
+XNU code. A browser may need the network path before it is useful, even
+though Safari itself is part of the root.
+
 ## 5. Build environment
 
 No macOS or clang is available on this Windows host. Options:
