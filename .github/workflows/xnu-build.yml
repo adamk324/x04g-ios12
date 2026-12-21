@@ -88,6 +88,7 @@ jobs:
         run: |
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
+          set +e
           make $KEEP_GOING \
             BUILD_WERROR=0 \
             BUILD_LTO=0 \
@@ -96,6 +97,22 @@ jobs:
             MACHINE_CONFIGS="$MACHINE_CONFIG" \
             SDKROOT="$SDKROOT" \
             -j"$(sysctl -n hw.ncpu)" 2>&1 | tee ../build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "==== make failed rc=$rc: assym diagnostics ===="
+            for f in $(find BUILD/obj -name genassym.o | head -1); do
+              echo "---- genassym $f"
+              grep -n -B1 -A2 -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT' "$f" | head -60 || true
+            done
+            for f in $(find BUILD/obj -name assym.s | head -1); do
+              echo "---- assym $f"
+              grep -n -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT' "$f" | head -40 || true
+              echo "---- head"
+              head -20 "$f" || true
+            done
+          fi
+          exit "$rc"
 
       - name: Collect
         if: always()
