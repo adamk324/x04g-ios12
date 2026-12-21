@@ -104,6 +104,23 @@ data volume after a 3.3 GiB pruned root; touch and display drivers are new
 XNU code. A browser may need the network path before it is useful, even
 though Safari itself is part of the root.
 
+## 4c. QEMU harness
+
+Existing project reused: **`blueberrypieos/pieboot`** (Raspberry Pi bootloader
+for XNU). It supports QEMU `-kernel`, parses the QEMU FDT, places a Mach-O XNU
+kernel, builds the ADT and `boot_args`, optionally sets up a RAM disk and a
+display, and enters the kernel at EL1 with `x0 = boot_args`.
+
+Integration work for XNU 4903:
+
+1. Build pieboot for the QEMU target in CI (its Makefile).
+2. Adapt `boot_args.h` to the XNU 4903 ABI (256-byte command line, not 608).
+3. Package `kernel.development.bcm2837` as a pieboot bundle / initrd.
+4. Run `qemu-system-aarch64 -M raspi3b` (or raspi4b) with serial to file.
+5. Success criterion: XNU console output over the QEMU serial port.
+
+This is the next milestone before any MT8167 hardware work.
+
 ## 5. Build environment
 
 No macOS or clang is available on this Windows host. Options:
