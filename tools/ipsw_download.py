@@ -6,6 +6,7 @@ Usage:
 """
 
 import argparse
+import os
 import struct
 import sys
 import zlib
@@ -38,6 +39,7 @@ def main():
     nlen, elen = struct.unpack_from("<HH", h, 26)
     start = e["local_off"] + 30 + nlen + elen
 
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "wb") as f:
         done = 0
         dec = zlib.decompressobj(-15) if e["method"] == 8 else None

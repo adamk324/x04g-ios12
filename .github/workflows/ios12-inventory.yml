@@ -51,5 +51,5 @@ jobs:
       - name: Detach
         if: always()
         run: |
-          dev=$(awk 'NR==1{print $1}' out/attach.txt 2>/dev/null)
+          dev=$(awk 'NR==1{print $1}' out/attach.txt 2>/dev/null || true)
           [ -n "$dev" ] && hdiutil detach -force "$dev" || true
