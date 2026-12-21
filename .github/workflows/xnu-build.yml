@@ -41,6 +41,12 @@ jobs:
           MACHINE_CONFIG: ${{ github.event.inputs.machine_config || 'BCM2837' }}
           KERNEL_CONFIG: ${{ github.event.inputs.kernel_config || 'DEVELOPMENT' }}
           KEEP_GOING: ${{ github.event.inputs.keep_going == 'false' && '' || '-k' }}
+          # Xcode 26 removed ctfconvert/ctfmerge/ctf_insert. XNU 4903 hardcodes
+          # DO_CTFMERGE=1; empty CTF vars make the rule expand to a broken shell
+          # command. true() satisfies the rules and produces no CTF data.
+          CTFCONVERT: /usr/bin/true
+          CTFMERGE: /usr/bin/true
+          CTFINSERT: /usr/bin/true
         run: |
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
@@ -61,6 +67,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: xnu-4903-build
           path: out/
