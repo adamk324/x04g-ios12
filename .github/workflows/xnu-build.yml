@@ -61,6 +61,11 @@ jobs:
           CTFCONVERT: /usr/bin/true
           CTFMERGE: /usr/bin/true
           CTFINSERT: /usr/bin/true
+          # Xcode no longer ships embedded_device_map. Its $(shell -db ...)
+          # calls would otherwise run "sh -d". The lookups are only used for
+          # product lists, which don't matter with an explicit MACHINE_CONFIGS.
+          EMBEDDED_DEVICE_MAP: /usr/bin/true
+          ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG: arm64
         run: |
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
