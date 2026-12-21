@@ -1,0 +1,18 @@
+# Reference clones and cloned upstream sources
+ios-sweet/
+xnu-4903/
+xnu-8796/
+
+# Downloaded/generated firmware artifacts (Apple binaries, device dumps)
+out/
+*.ipsw
+*.dmg
+*.img
+*.bin
+
+# Local logs
+*.log
+
+# Python
+__pycache__/
+*.pyc
