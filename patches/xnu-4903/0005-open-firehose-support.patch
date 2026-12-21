@@ -1,8 +1,8 @@
-diff --git a/libkern/os/firehose_buffer_private.h b/libkern/os/firehose_buffer_private.h
+diff --git a/EXTERNAL_HEADERS/os/firehose_buffer_private.h b/EXTERNAL_HEADERS/os/firehose_buffer_private.h
 new file mode 100644
 index 0000000..afb3e09
 --- /dev/null
-+++ b/libkern/os/firehose_buffer_private.h
++++ b/EXTERNAL_HEADERS/os/firehose_buffer_private.h
 @@ -0,0 +1,79 @@
 +/*
 + * Copyright (c) 2015 Apple Inc. All rights reserved.
@@ -84,10 +84,10 @@ index 0000000..afb3e09
 +
 +#endif // __FIREHOSE_BUFFER_PRIVATE__
 diff --git a/libkern/os/log.c b/libkern/os/log.c
-index d4a8a3e..5cff65b 100644
+index d4a8a3e..fc9b445 100644
 --- a/libkern/os/log.c
 +++ b/libkern/os/log.c
-@@ -895,3 +895,56 @@ kern_return_t test_stresslog_dropmsg(uint32_t uniqid)
+@@ -895,3 +895,46 @@ kern_return_t test_stresslog_dropmsg(uint32_t uniqid)
  }
  
  #endif
@@ -99,16 +99,6 @@ index d4a8a3e..5cff65b 100644
 + */
 +uint8_t __firehose_buffer_kernel_chunk_count = FIREHOSE_BUFFER_KERNEL_MIN_CHUNK_COUNT;
 +uint8_t __firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
-+
-+void
-+__firehose_critical_region_enter(void)
-+{
-+}
-+
-+void
-+__firehose_critical_region_leave(void)
-+{
-+}
 +
 +firehose_tracepoint_t
 +__firehose_buffer_tracepoint_reserve(uint64_t stamp __unused,
