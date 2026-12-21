@@ -32,7 +32,7 @@ python3 "$OUT/pieboot/mkbundle.py" -o "$OUT/xnu.bundle" -k "$KERNEL" \
     -a "debug=0x8 serial=3"
 ls -lh "$OUT/pieboot/pieboot.bin" "$OUT/xnu.bundle"
 
-qemu-system-aarch64 -M raspi3b -cpu cortex-a53 -smp 1 -m 1G \
+qemu-system-aarch64 -M raspi3b -cpu cortex-a53 -smp 4 -m 1G \
     -display none -serial "file:$OUT/serial.txt" \
     -kernel "$OUT/pieboot/pieboot.bin" -initrd "$OUT/xnu.bundle" \
     -append "debug=0x8 serial=3" -no-reboot \
@@ -46,3 +46,8 @@ echo "---- serial"
 cat "$OUT/serial.txt" 2>/dev/null || true
 echo "---- qemu.log tail"
 tail -50 "$OUT/qemu.log" 2>/dev/null || true
+
+if [ ! -s "$OUT/serial.txt" ]; then
+    echo "ERROR: no serial output from QEMU" >&2
+    exit 1
+fi
