@@ -107,7 +107,7 @@ jobs:
             echo "==== make failed rc=$rc: assym diagnostics ===="
             for f in $(find BUILD/obj -name genassym.o | head -1); do
               echo "---- genassym $f"
-              grep -n -B1 -A2 -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT' "$f" | head -60 || true
+              grep -n -B1 -A2 -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT|AST_URGENT|CPU_PENDING_AST' "$f" | head -80 || true
             done
             for f in $(find BUILD/obj -name assym.s | head -1); do
               echo "---- assym $f"
