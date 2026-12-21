@@ -18,6 +18,9 @@ on:
       keep_going:
         description: "make -k (collect all compile errors)"
         default: "true"
+      qemu_test:
+        description: "boot the built kernel in QEMU raspi3b via pieboot"
+        default: "false"
 
 jobs:
   build:
@@ -136,6 +139,18 @@ jobs:
             done
           fi
           exit "$rc"
+
+      - name: QEMU deps
+        if: github.event.inputs.qemu_test == 'true'
+        run: brew install qemu llvm
+
+      - name: QEMU boot test
+        if: github.event.inputs.qemu_test == 'true'
+        run: |
+          K=$(find xnu/BUILD/obj -name 'kernel.development.bcm2837' -not -path '*.dSYM*' | head -1)
+          echo "kernel: $K"
+          export PATH="$(brew --prefix llvm)/bin:$(brew --prefix qemu)/bin:$PATH"
+          bash tools/qemu_pieboot.sh "$K" out/qemu 25
 
       - name: Collect
         if: always()
