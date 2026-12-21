@@ -1,5 +1,5 @@
 diff --git a/tools/lldbmacros/core/syntax_checker.py b/tools/lldbmacros/core/syntax_checker.py
-index 02ec68e..80c8774 100755
+index 02ec68e..760a448 100755
 --- a/tools/lldbmacros/core/syntax_checker.py
 +++ b/tools/lldbmacros/core/syntax_checker.py
 @@ -1,4 +1,4 @@
@@ -33,7 +33,7 @@ index 02ec68e..80c8774 100755
              continue
          fh = open(fname)
          strdata = fh.readlines()
-@@ -34,18 +34,17 @@ if __name__ == "__main__":
+@@ -34,18 +34,18 @@ if __name__ == "__main__":
          for linedata in strdata:
              lineno += 1
              if len(tabs_search_rex.findall(linedata)) > 0 :
@@ -46,10 +46,13 @@ index 02ec68e..80c8774 100755
              sys.exit(1)
          #now check for error in compilation
          try:
-             compile_result = py_compile.compile(fname, cfile="/dev/null", doraise=True)
-         except py_compile.PyCompileError as exc:
+-            compile_result = py_compile.compile(fname, cfile="/dev/null", doraise=True)
+-        except py_compile.PyCompileError as exc:
 -            print >>sys.stderr, str(exc)
 -            print >>sys.stderr, "Error: Compilation failed. Please fix the errors and try again."
++            with open(fname) as fsrc:
++                compile(fsrc.read(), fname, "exec")
++        except (SyntaxError, ValueError) as exc:
 +            print(str(exc), file=sys.stderr)
 +            print("Error: Compilation failed. Please fix the errors and try again.", file=sys.stderr)
              sys.exit(1)
