@@ -62,15 +62,25 @@ Kernel fixes found this way:
 | 0011 | no `-mcpu`; clang emitted ARMv8.x instructions the Cortex-A53 cannot execute |
 | 0012 | early DRBG state buffer (264 B) too small; assert in `early_random` |
 
-Current blocker: an early data abort while XNU initializes
-(`ESR 0x96000004`, `FAR 0xfffffff00768d890`, translation fault level 0),
-which panics and traps into `DebuggerTrapWithState`. The PL011 console is not
-initialized before this point, so the panic text is read from guest memory
-(`_debugger_panic_str`, saved-state frame) via QMP instead.
+Panics fixed during bring-up (found by breaking on `_panic` with the QEMU
+gdbstub, `tools/qemu_gdb.py`, and reading x0-x3):
 
-Tools: `tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
+| Missing ADT/kernel input | Assert |
+|---|---|
+| `/chosen/random-seed` (64 bytes) | `EntropyData needed ... but got ...` in `early_random` |
+| DRBG state buffer 264 B | `erandom.drbg_info.size <= ...` |
+| `/chosen/memory-map` node | `arm_vm_prot_init`, `DTLookupEntry` |
+| `/defaults` node | `osfmk/arm/pmap.c:2774`, `err == kSuccess` |
+
+Current blocker: **no concrete platform-expert driver**. `IOPanicPlatform`
+panics with `Unable to find driver for this platform`. In the public XNU,
+`IOPlatformExpert`/`IODTPlatformExpert`/`ApplePlatformExpert` are abstract;
+the iOS platform kext is closed. This is the same wall ios-sweet crossed by
+writing its own `SweetPlatformExpert`. A minimal MT8167/BCM2837 platform
+expert that starts from the device-tree root and creates `/arm-io` nubs is
+the next kernel component.
+
+Tools: `tools/qemu_gdb.py` (gdbstub breakpoint and register dump),
+`tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
 (group CI compiler errors), `tools/run_qemu_visible.ps1` (visible console).
-
-Next: determine whether the abort is a bootstrap page-table limit or a bad
-pointer during early init, and move console init earlier so panics are visible.
 

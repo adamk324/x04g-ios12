@@ -97,6 +97,13 @@ def build_adt(cmdline):
     # XNU's early PRNG panics ("EntropyData needed ... but got ...") without it.
     # iBoot/pieboot provide this; a real X04G port should use the MT8167 TRNG.
     chosen.prop("random-seed", os.urandom(64))
+    # arm_vm_prot_init() asserts that chosen/memory-map exists. An empty node is
+    # enough: the TrustCache lookup inside it fails gracefully.
+    chosen.child(Node("memory-map"))
+
+    # osfmk/arm/pmap.c asserts DTLookupEntry("/defaults") succeeds, then reads
+    # the optional pmap-io-ranges property. An empty node is enough.
+    root.child(Node("defaults"))
 
     cpus = root.child(Node("cpus"))
     cpus.prop("#address-cells", u32(1))
