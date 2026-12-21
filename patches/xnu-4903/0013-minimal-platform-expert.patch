@@ -1,0 +1,80 @@
+diff --git a/iokit/Kernel/X04GPlatformExpert.cpp b/iokit/Kernel/X04GPlatformExpert.cpp
+new file mode 100644
+index 0000000..499843e
+--- /dev/null
++++ b/iokit/Kernel/X04GPlatformExpert.cpp
+@@ -0,0 +1,46 @@
++/*
++ * Minimal platform expert for the X04G bring-up.
++ *
++ * The concrete iOS platform kext is closed-source; IODTPlatformExpert is
++ * abstract in the public tree. This subclass matches the root
++ * IOPlatformExpertDevice, starts the DT platform expert and lets the base
++ * configure() create nubs for the top-level device-tree children.
++ */
++
++#include <IOKit/IOLib.h>
++#include <IOKit/IOPlatformExpert.h>
++
++class X04GPlatformExpert : public IODTPlatformExpert
++{
++	OSDeclareDefaultStructors(X04GPlatformExpert);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	virtual const char *deleteList(void) APPLE_KEXT_OVERRIDE;
++	virtual const char *excludeList(void) APPLE_KEXT_OVERRIDE;
++};
++
++OSDefineMetaClassAndStructors(X04GPlatformExpert, IODTPlatformExpert);
++
++bool
++X04GPlatformExpert::start(IOService *provider)
++{
++	if (!IODTPlatformExpert::start(provider)) {
++		return false;
++	}
++
++	IOLog("X04GPlatformExpert: started\n");
++	return true;
++}
++
++const char *
++X04GPlatformExpert::deleteList(void)
++{
++	return "";
++}
++
++const char *
++X04GPlatformExpert::excludeList(void)
++{
++	return "";
++}
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index de08bbf..7b2dbed 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -35,6 +35,11 @@
+ const char * gIOKernelConfigTables =
+ "("
+ "   {"
++"     'IOClass'         = X04GPlatformExpert;"
++"     'IOProviderClass' = IOPlatformExpertDevice;"
++"     'IOProbeScore'    = 1000;"
++"   },"
++"   {"
+ "     'IOClass'         = IOPanicPlatform;"
+ "     'IOProviderClass' = IOPlatformExpertDevice;"
+ "     'IOProbeScore'    = 0:32;"
+diff --git a/iokit/conf/files b/iokit/conf/files
+index ac6b06e..60bda3f 100644
+--- a/iokit/conf/files
++++ b/iokit/conf/files
+@@ -57,6 +57,7 @@ iokit/Kernel/IORangeAllocator.cpp			optional iokitcpp
+ iokit/Kernel/IOSubMemoryDescriptor.cpp			optional iokitcpp
+ 
+ iokit/Kernel/IOPlatformExpert.cpp			optional iokitcpp
++iokit/Kernel/X04GPlatformExpert.cpp			optional iokitcpp
+ 
+ iokit/Kernel/IOCPU.cpp					optional iokitcpp
+ 
