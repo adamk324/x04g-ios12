@@ -121,6 +121,33 @@ Integration work for XNU 4903:
 
 This is the next milestone before any MT8167 hardware work.
 
+## 4d. Two bootloaders, one core
+
+The QEMU loader and the clock loader are different front ends over the same
+handoff logic (FDT parse, ADT build, `boot_args`, Mach-O placement, EL1 jump).
+
+| | QEMU | X04G clock |
+|---|---|---|
+| First stage | QEMU `-kernel` (pieboot at 0x80000) | BootROM → preloader → ATF/OP-TEE → **LK** (existing) |
+| Our stage | pieboot | LK-loadable shim in an Android boot image |
+| Entry state | EL1/EL2, FDT in `x0` | LK is **AArch32**; switch to AArch64 via ATF SiP (`smc 0x82000115`, or `0x82000200` via the `zimage64` route) |
+| Hardware description | QEMU FDT | LK-provided DTB (`r2`) |
+| Common core | FDT → ADT → boot_args → place Mach-O → jump XNU at EL1 | same |
+
+The clock does **not** need a new BootROM, preloader or LK. It needs a
+second-stage shim in a boot image that LK already knows how to load.
+References:
+
+- `mouseos/xnu_bootshim_benesse_a04br3` - MT8167 LK→XNU shim (EL2→EL1, FDT
+  parsing, ADT/boot_args, Mach-O jump).
+- `adamk324/X04G_LINUX` - this clock's LK analysis: boot image v2, `bootopt=`,
+  512 KiB kernel alignment, gzip, DTB handling, `fastboot boot` support.
+- `blueberrypieos/pieboot` - reusable `fdt.c`, `adt.c`, `boot_args.h`,
+  Mach-O placement.
+
+Hardware rules: RAM-boot first with `fastboot boot`; keep stock `boot` and
+`recovery`; never write LK/preloader/TEE without a verified full backup.
+
 ## 5. Build environment
 
 No macOS or clang is available on this Windows host. Options:
