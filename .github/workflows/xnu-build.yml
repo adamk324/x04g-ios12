@@ -96,6 +96,8 @@ jobs:
           make $KEEP_GOING \
             BUILD_WERROR=0 \
             BUILD_LTO=0 \
+            CWARNFLAGS=-w \
+            CXXWARNFLAGS=-w \
             ARCH_CONFIGS=ARM64 \
             KERNEL_CONFIGS="$KERNEL_CONFIG" \
             MACHINE_CONFIGS="$MACHINE_CONFIG" \
