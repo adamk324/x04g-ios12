@@ -84,10 +84,10 @@ index 0000000..afb3e09
 +
 +#endif // __FIREHOSE_BUFFER_PRIVATE__
 diff --git a/libkern/os/log.c b/libkern/os/log.c
-index d4a8a3e..fc9b445 100644
+index d4a8a3e..ee58205 100644
 --- a/libkern/os/log.c
 +++ b/libkern/os/log.c
-@@ -895,3 +895,46 @@ kern_return_t test_stresslog_dropmsg(uint32_t uniqid)
+@@ -895,3 +895,43 @@ kern_return_t test_stresslog_dropmsg(uint32_t uniqid)
  }
  
  #endif
@@ -97,9 +97,6 @@ index d4a8a3e..fc9b445 100644
 + * call sites linkable without the Apple-internal library; logging through
 + * the firehose buffer is a no-op until a real implementation is ported.
 + */
-+uint8_t __firehose_buffer_kernel_chunk_count = FIREHOSE_BUFFER_KERNEL_MIN_CHUNK_COUNT;
-+uint8_t __firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
-+
 +firehose_tracepoint_t
 +__firehose_buffer_tracepoint_reserve(uint64_t stamp __unused,
 +    firehose_stream_t stream __unused, uint16_t pubsize __unused,
