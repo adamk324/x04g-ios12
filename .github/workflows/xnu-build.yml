@@ -41,6 +41,14 @@ jobs:
           echo "SDKROOT=$(xcrun --show-sdk-path)"
           echo "ncpu=$(sysctl -n hw.ncpu)"
 
+      - name: Deps
+        run: |
+          # Xcode no longer ships bison; SETUP/config/Makefile runs
+          # "$(HOST_BISON) -y -d -d". Without it the recipe starts with -y.
+          brew install bison
+          echo "HOST_BISON=$(brew --prefix bison)/bin/bison" >> "$GITHUB_ENV"
+          "$(brew --prefix bison)/bin/bison" --version | head -1
+
       - name: Build
         working-directory: xnu
         env:
