@@ -12,6 +12,20 @@ about 3.73 GiB raw.
 | 11.4.1 | 2598.9 MiB | 2420.4 MiB | **3.56 GiB** (7,469,032 sectors) | 4570 (Darwin 17) | **no** |
 | 12.5.8 | 2877.3 MiB | 2730.6 MiB | **5.06 GiB** (10,614,800 sectors) | 4903 (Darwin 18) | **yes** |
 
+## Measured iOS 12.5.8 root payload (hdiutil, CI run 50892903071)
+
+The root DMG was downloaded from Apple and mounted on a macOS runner:
+
+- Mounted volume: **5.1 GiB, 4.1 GiB used**, 943 MiB free
+- `System`: 3.5 GiB, including `dyld_shared_cache_arm64` = **1.2 GiB**
+- `usr`: 235 MiB; `private`: 166 MiB
+- `sbin/launchd` 304 KiB; `usr/lib/dyld` 554 KiB
+
+The 4 GB eMMC is ~3.73 GiB raw, so **the iOS 12 root alone is larger than the
+whole clock storage**. Fitting iOS 12 requires pruning at least ~0.4 GiB just to
+match the eMMC, and far more to leave a data volume and app space. A full
+genuine iOS 12 installation cannot fit.
+
 Notes:
 
 - The APFS container can be larger than the used data; it is a partition
