@@ -13,15 +13,10 @@ on:
         description: "make -k (collect all compile errors)"
         default: "true"
 
-concurrency:
-  group: xnu-4903-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
-    # macos-14 still ships Xcode 15.x. XNU 4903 is from 2018; a newer Xcode is
-    # more likely to break on removed flags or changed headers.
-    runs-on: macos-14
+    # XNU 4903 is from 2018; expect modern-Xcode breakage and iterate on the log.
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
