@@ -94,6 +94,9 @@ def build_adt(cmdline):
     chosen.prop("dram-size", u64(RAM_END))
     chosen.prop("debug-enabled", u32(1))
     chosen.prop("firmware-version", b"x04g-qemu\0")
+    # XNU's early PRNG panics ("EntropyData needed ... but got ...") without it.
+    # iBoot/pieboot provide this; a real X04G port should use the MT8167 TRNG.
+    chosen.prop("random-seed", os.urandom(64))
 
     cpus = root.child(Node("cpus"))
     cpus.prop("#address-cells", u32(1))

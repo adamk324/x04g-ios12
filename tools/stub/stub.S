@@ -31,7 +31,30 @@ _start:
 2:
 	ldr	x0, ba
 	ldr	x1, entry
+	mrs	x2, CurrentEL
+	lsr	x2, x2, #2
+	cmp	x2, #3
+	b.eq	4f
+	cmp	x2, #2
+	b.eq	5f
 	br	x1
+4:	// EL3 -> EL2
+	mov	x2, #0x401		// SCR_EL3: NS=1, RW=1
+	msr	scr_el3, x2
+	msr	cptr_el3, xzr
+	mov	x2, #0x3c9		// EL2h, DAIF masked
+	msr	spsr_el3, x2
+	adr	x2, 5f
+	msr	elr_el3, x2
+	eret
+5:	// EL2 -> EL1
+	mov	x2, #1
+	lsl	x2, x2, #31		// HCR_EL2.RW
+	msr	hcr_el2, x2
+	mov	x2, #0x3c5
+	msr	spsr_el2, x2
+	msr	elr_el2, x1
+	eret
 msg:
 	.asciz	"XNU LOADER OK\r\n"
 	.align 3

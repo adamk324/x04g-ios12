@@ -36,7 +36,41 @@ First green build, GitHub Actions run `50888610541`:
 - `kernel.development.bcm2837.a` - 73,311,544 bytes
 - dSYM produced; artifact upload blocked by the account's Actions storage quota
 
-The nine patches in `patches/xnu-4903/` are applied in order by the CI
-workflow. This is a build milestone only: the kernel has not been booted, in
-QEMU or on hardware.
+The patches in `patches/xnu-4903/` are applied in order by the CI workflow.
+
+## QEMU bring-up (2026-12-21, later)
+
+Local QEMU on the user's Windows PC: QEMU 11.2, LLVM 23.1, make 4.4, Zig 0.17
+(all via winget). `qemu-system-aarch64 -M raspi3b` runs our loader.
+
+What works:
+
+- `tools/stub/stub.S`: AArch64 loader stub. It prints on the PL011
+  (`0x3F201000`, the UART QEMU captures), drops EL3 -> EL2 -> EL1
+  (`SCR_EL3`, `HCR_EL2.RW`), then jumps to XNU with `x0 = boot_args`.
+- `tools/xnu4903_image.py`: parses the XNU Mach-O, places segments at a 2 MiB
+  congruent physical base, builds the ADT (`/arm-io` with `bcm2837-io`,
+  interrupt-controller, timer, cpus, `/chosen/random-seed`) and the XNU 4903
+  `boot_args` (256-byte command line).
+- XNU reaches EL1h and executes deep into `arm_vm_init` / early kernel init.
+
+Kernel fixes found this way:
+
+| Patch | Problem |
+|---|---|
+| 0010 | BCM2837 console only had the mini-UART; add a PL011 option (`pl011=1`) |
+| 0011 | no `-mcpu`; clang emitted ARMv8.x instructions the Cortex-A53 cannot execute |
+| 0012 | early DRBG state buffer (264 B) too small; assert in `early_random` |
+
+Current blocker: an early data abort while XNU initializes
+(`ESR 0x96000004`, `FAR 0xfffffff00768d890`, translation fault level 0),
+which panics and traps into `DebuggerTrapWithState`. The PL011 console is not
+initialized before this point, so the panic text is read from guest memory
+(`_debugger_panic_str`, saved-state frame) via QMP instead.
+
+Tools: `tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
+(group CI compiler errors), `tools/run_qemu_visible.ps1` (visible console).
+
+Next: determine whether the abort is a bootstrap page-table limit or a bad
+pointer during early init, and move console init earlier so panics are visible.
 

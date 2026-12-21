@@ -104,6 +104,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", default="iPhone6,1")
     ap.add_argument("--version", default="12.5.8")
+    ap.add_argument("--list-only", action="store_true",
+                    help="only list the ZIP payload inventory, skip plist/kernelcache")
     args = ap.parse_args()
 
     fw = find_ipsw(args.device, args.version)
@@ -117,6 +119,9 @@ def main():
     print(f"entries  : {len(entries)}")
     for e in sorted(entries, key=lambda x: -x["usize"])[:15]:
         print(f"  {e['usize'] / 1048576:8.1f} MiB  {e['name']}")
+
+    if args.list_only:
+        return
 
     bm = next((e for e in entries if e["name"] == "BuildManifest.plist"), None)
     if bm:
