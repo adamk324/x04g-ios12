@@ -1,0 +1,161 @@
+diff --git a/libkern/os/firehose_buffer_private.h b/libkern/os/firehose_buffer_private.h
+new file mode 100644
+index 0000000..afb3e09
+--- /dev/null
++++ b/libkern/os/firehose_buffer_private.h
+@@ -0,0 +1,79 @@
++/*
++ * Copyright (c) 2015 Apple Inc. All rights reserved.
++ *
++ * @APPLE_APACHE_LICENSE_HEADER_START@
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ * @APPLE_APACHE_LICENSE_HEADER_END@
++ */
++
++/*
++ * Kernel-side subset of libdispatch's os/firehose_buffer_private.h.
++ * Source: swiftlang/swift-corelibs-libdispatch, os/firehose_buffer_private.h.
++ * Trimmed to the KERNEL branch for the XNU build; types come from
++ * <firehose/firehose_types_private.h> which the includer must have included.
++ */
++
++#ifndef __FIREHOSE_BUFFER_PRIVATE__
++#define __FIREHOSE_BUFFER_PRIVATE__
++
++#include <stdint.h>
++#include <stdbool.h>
++
++#define OS_FIREHOSE_SPI_VERSION 20180226
++
++#define FIREHOSE_BUFFER_LIBTRACE_HEADER_SIZE	2048ul
++#define FIREHOSE_BUFFER_KERNEL_MIN_CHUNK_COUNT	16
++#define FIREHOSE_BUFFER_KERNEL_MAX_CHUNK_COUNT	64
++
++typedef struct firehose_buffer_range_s {
++	uint16_t fbr_offset; // offset from the start of the buffer
++	uint16_t fbr_length;
++} *firehose_buffer_range_t;
++
++typedef struct firehose_chunk_s *firehose_chunk_t;
++
++// implemented by the kernel
++extern void __firehose_buffer_push_to_logd(firehose_buffer_t fb, bool for_io);
++extern void __firehose_critical_region_enter(void);
++extern void __firehose_critical_region_leave(void);
++extern void __firehose_allocate(vm_offset_t *addr, vm_size_t size);
++extern uint8_t __firehose_buffer_kernel_chunk_count;
++extern uint8_t __firehose_num_kernel_io_pages;
++
++#define FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT FIREHOSE_BUFFER_KERNEL_MIN_CHUNK_COUNT
++#define FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES    8
++
++#define FIREHOSE_BUFFER_KERNEL_CHUNK_COUNT __firehose_buffer_kernel_chunk_count
++#define FIREHOSE_BUFFER_CHUNK_PREALLOCATED_COUNT (__firehose_buffer_kernel_chunk_count - 1) // the first chunk is the header
++
++// exported for the kernel
++firehose_tracepoint_t
++__firehose_buffer_tracepoint_reserve(uint64_t stamp, firehose_stream_t stream,
++		uint16_t pubsize, uint16_t privsize, uint8_t **privptr);
++
++void
++__firehose_buffer_tracepoint_flush(firehose_tracepoint_t vat,
++		firehose_tracepoint_id_u vatid);
++
++firehose_buffer_t
++__firehose_buffer_create(size_t *size);
++
++void
++__firehose_merge_updates(firehose_push_reply_t update);
++
++int
++__firehose_kernel_configuration_valid(uint8_t chunk_count, uint8_t io_pages);
++
++#endif // __FIREHOSE_BUFFER_PRIVATE__
+diff --git a/libkern/os/log.c b/libkern/os/log.c
+index d4a8a3e..5cff65b 100644
+--- a/libkern/os/log.c
++++ b/libkern/os/log.c
+@@ -895,3 +895,56 @@ kern_return_t test_stresslog_dropmsg(uint32_t uniqid)
+ }
+ 
+ #endif
++
++/*
++ * Bring-up stubs for the closed libfirehose_kernel. They keep the os_log
++ * call sites linkable without the Apple-internal library; logging through
++ * the firehose buffer is a no-op until a real implementation is ported.
++ */
++uint8_t __firehose_buffer_kernel_chunk_count = FIREHOSE_BUFFER_KERNEL_MIN_CHUNK_COUNT;
++uint8_t __firehose_num_kernel_io_pages = FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES;
++
++void
++__firehose_critical_region_enter(void)
++{
++}
++
++void
++__firehose_critical_region_leave(void)
++{
++}
++
++firehose_tracepoint_t
++__firehose_buffer_tracepoint_reserve(uint64_t stamp __unused,
++    firehose_stream_t stream __unused, uint16_t pubsize __unused,
++    uint16_t privsize __unused, uint8_t **privptr __unused)
++{
++	return NULL;
++}
++
++void
++__firehose_buffer_tracepoint_flush(firehose_tracepoint_t vat __unused,
++    firehose_tracepoint_id_u vatid __unused)
++{
++}
++
++firehose_buffer_t
++__firehose_buffer_create(size_t *size)
++{
++	if (size) {
++		*size = 0;
++	}
++	return NULL;
++}
++
++void
++__firehose_merge_updates(firehose_push_reply_t update __unused)
++{
++}
++
++int
++__firehose_kernel_configuration_valid(uint8_t chunk_count __unused,
++    uint8_t io_pages __unused)
++{
++	return 1;
++}
+diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
+index 73f7cdc..d0f8b18 100644
+--- a/makedefs/MakeInc.def
++++ b/makedefs/MakeInc.def
+@@ -604,7 +604,9 @@ LDFLAGS_KERNEL_EXPORTS   =   \
+ # Default runtime libraries to be linked with the kernel
+ #
+ LD_KERNEL_LIBS	   = -lcc_kext
+-LD_KERNEL_ARCHIVES = $(LDFLAGS_KERNEL_SDK) -lfirehose_kernel
++# libfirehose_kernel is Apple-internal and not shipped in the public SDK or KDK.
++# The required symbols are stubbed in libkern/os/log.c for this bring-up.
++LD_KERNEL_ARCHIVES = $(LDFLAGS_KERNEL_SDK)
+ 
+ #
+ # DTrace support
