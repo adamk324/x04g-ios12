@@ -1,9 +1,9 @@
 diff --git a/iokit/Kernel/X04GPlatformExpert.cpp b/iokit/Kernel/X04GPlatformExpert.cpp
 new file mode 100644
-index 0000000..499843e
+index 0000000..d9380ef
 --- /dev/null
 +++ b/iokit/Kernel/X04GPlatformExpert.cpp
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,57 @@
 +/*
 + * Minimal platform expert for the X04G bring-up.
 + *
@@ -21,12 +21,23 @@ index 0000000..499843e
 +	OSDeclareDefaultStructors(X04GPlatformExpert);
 +
 +public:
++	virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
 +	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 +	virtual const char *deleteList(void) APPLE_KEXT_OVERRIDE;
 +	virtual const char *excludeList(void) APPLE_KEXT_OVERRIDE;
 +};
 +
 +OSDefineMetaClassAndStructors(X04GPlatformExpert, IODTPlatformExpert);
++
++IOService *
++X04GPlatformExpert::probe(IOService *provider, SInt32 *score)
++{
++	/* Match on IOProviderClass alone; no IONameMatch property is needed. */
++	if (!IOService::probe(provider, score)) {
++		return NULL;
++	}
++	return this;
++}
 +
 +bool
 +X04GPlatformExpert::start(IOService *provider)
@@ -51,21 +62,18 @@ index 0000000..499843e
 +	return "";
 +}
 diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
-index de08bbf..7b2dbed 100644
+index de08bbf..a801c96 100644
 --- a/iokit/KernelConfigTables.cpp
 +++ b/iokit/KernelConfigTables.cpp
-@@ -35,6 +35,11 @@
+@@ -35,7 +35,7 @@
  const char * gIOKernelConfigTables =
  "("
  "   {"
+-"     'IOClass'         = IOPanicPlatform;"
 +"     'IOClass'         = X04GPlatformExpert;"
-+"     'IOProviderClass' = IOPlatformExpertDevice;"
-+"     'IOProbeScore'    = 1000;"
-+"   },"
-+"   {"
- "     'IOClass'         = IOPanicPlatform;"
  "     'IOProviderClass' = IOPlatformExpertDevice;"
  "     'IOProbeScore'    = 0:32;"
+ "   }"
 diff --git a/iokit/conf/files b/iokit/conf/files
 index ac6b06e..60bda3f 100644
 --- a/iokit/conf/files
