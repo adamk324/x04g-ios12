@@ -1,0 +1,12 @@
+diff --git a/libkern/conf/files b/libkern/conf/files
+index 5181c01..a6702cd 100644
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -105,5 +105,5 @@ libkern/kxld/kxld_versionmin.c  optional config_kxld
+ libkern/kxld/kxld_vtable.c      optional config_kxld
+ libkern/kxld/kxld_stubs.c       standard
+ 
+-libkern/libclosure/runtime.cpp      optional config_blocks
+-libkern/libclosure/libclosuredata.c optional config_blocks
++libkern/libclosure/runtime.cpp      standard
++libkern/libclosure/libclosuredata.c standard
