@@ -86,6 +86,16 @@ jobs:
           cp build.log out/ 2>/dev/null || true
           find xnu/BUILD/obj -maxdepth 5 -name 'kernel.*' -exec cp {} out/ \; 2>/dev/null || true
           ls -la out
+          for f in $(find xnu/BUILD/obj -name genassym.o | head -1); do
+            echo "==== genassym: $f"
+            grep -n -B1 -A2 -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT' "$f" | head -80 || true
+          done
+          for f in $(find xnu/BUILD/obj -name assym.s | head -1); do
+            echo "==== assym: $f"
+            grep -n -E 'SS64_X0|CPU_DATA_ENTRIES|VM_MIN_ADDRESS|T_PREFETCH_ABT' "$f" | head -40 || true
+            echo "---- assym head"
+            head -30 "$f" || true
+          done
 
       - uses: actions/upload-artifact@v4
         if: always()
