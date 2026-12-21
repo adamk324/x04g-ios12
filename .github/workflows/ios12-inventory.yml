@@ -46,6 +46,18 @@ jobs:
             find "$v" -name 'dyld_shared_cache*' -exec ls -lh {} \; 2>/dev/null || true
             echo "---- key binaries"
             ls -lh "$v"/sbin/launchd "$v"/usr/lib/dyld 2>/dev/null || true
+            echo "---- prune candidates"
+            du -sh "$v"/Applications "$v"/System/Library/Caches \
+                   "$v"/System/Library/Frameworks "$v"/System/Library/PrivateFrameworks 2>/dev/null || true
+            echo "---- largest System/Library entries"
+            du -sk "$v"/System/Library/* 2>/dev/null | sort -rn | head -20 || true
+            echo "---- lproj total"
+            find "$v" -type d -name '*.lproj' -print0 2>/dev/null \
+              | xargs -0 du -sk 2>/dev/null \
+              | awk '{s+=$1} END {print s " KiB in " NR " dirs"}' || true
+            echo "---- can dyld work without the cache?"
+            ls -lh "$v"/usr/lib/libSystem.B.dylib "$v"/usr/lib/libobjc.A.dylib 2>/dev/null || true
+            file "$v"/usr/lib/libSystem.B.dylib 2>/dev/null || true
           done
 
       - name: Detach
