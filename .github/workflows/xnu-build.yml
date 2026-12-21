@@ -27,6 +27,11 @@ jobs:
             https://github.com/apple-oss-distributions/xnu xnu
           git -C xnu log -1 --format='%H %ad %s' --date=iso
 
+      - name: Apply build patches
+        run: |
+          ls patches/xnu-4903
+          git -C xnu apply ../patches/xnu-4903/*.patch
+
       - name: Toolchain
         run: |
           sw_vers
