@@ -148,6 +148,38 @@ References:
 Hardware rules: RAM-boot first with `fastboot boot`; keep stock `boot` and
 `recovery`; never write LK/preloader/TEE without a verified full backup.
 
+## 4e. Clock bootloader debugging (no UART)
+
+The X04G has no usable UART in production, so the clock bootloader must
+report through the framebuffer. Requirements (user, 2026-12-22):
+
+1. Fill `boot_args.Video` from the bootloader so XNU can create its video
+   console.
+2. Write colored checkpoint blocks directly to the framebuffer *before* the
+   video console starts (one color per stage: shim entered, ATF switch done,
+   XNU image placed, `boot_args` ready, jumping).
+3. Test the mechanism in QEMU first.
+4. Take the framebuffer address and pixel format from the real device; do not
+   guess.
+
+Real-device data to confirm before use:
+
+| Item | Documented value | Source |
+|---|---|---|
+| Framebuffer base | `0x7f1c0000` | `mt8167-xiaomi-x04g.dts` chosen/simple-framebuffer |
+| Size | 800x480x4 (stride 480x4) | same DTS (`width=480`, `height=800`, `a8r8g8b8`) |
+| Orientation | panel mounted rotated 270 deg | same DTS (`rotation = <270>`) |
+| LK console state | 480x800 a8r8g8b8, panel left initialized by LK | X04G_LINUX BOOT_ARCHITECTURE |
+| Reserved LK/framebuffer RAM | `0x7f000000` + 16 MiB | X04G_LINUX DT patch / stock iomem |
+
+The DTS values are documentation, not a measurement of the stock LK: they
+must be verified against the full backup and the stock LK before the clock
+bootloader writes to them.
+
+Implementation order: QEMU test of colored checkpoints and `boot_args.Video`
+-> clock shim (AArch32 entry) -> ATF switch -> framebuffer checkpoints ->
+XNU video console.
+
 ## 5. Build environment
 
 No macOS or clang is available on this Windows host. Options:
