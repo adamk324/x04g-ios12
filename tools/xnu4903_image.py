@@ -138,7 +138,7 @@ def build_boot_args(virt_base, phys_base, top_pa, adt_pa, adt_size, cmdline):
     ba += struct.pack("<I4xQ", 0, adt_pa)                # machineType, deviceTreeP
     ba += struct.pack("<I", adt_size)                    # deviceTreeLength
     cmd = cmdline.encode()[:255].ljust(256, b"\0")
-    ba += cmd + struct.pack("<QQ", 0, RAM_END)           # bootFlags, memSizeActual
+    ba += cmd + struct.pack("<4xQQ", 0, RAM_END)         # pad, bootFlags, memSizeActual
     assert len(ba) == 384, len(ba)
     return ba
 
@@ -152,7 +152,7 @@ def main():
     ap.add_argument("--kernel", required=True)
     ap.add_argument("--out", default="out/qemu")
     ap.add_argument("--phys-base", type=lambda s: int(s, 0), default=0x10000000)
-    ap.add_argument("--cmdline", default="debug=0x8 serial=3 keepsyms=1 -noprogress")
+    ap.add_argument("--cmdline", default="debug=0x8 serial=3 keepsyms=1 -noprogress pl011=1")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -185,8 +185,16 @@ def main():
     img[ba_off:ba_off + len(ba)] = ba
 
     entry_pa = entry - virt_base + phys_base
-    stub = struct.pack("<4I2Q", 0x58000080, 0x580000a1, 0xd61f0020,
-                       0xd503201f, ba_pa, entry_pa)
+    stub_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "stub", "stub.bin")
+    if os.path.exists(stub_path):
+        # stub.S prints a PL011 marker; the last 16 bytes are the two addresses.
+        stub = bytearray(open(stub_path, "rb").read())
+        stub[-16:-8] = struct.pack("<Q", ba_pa)
+        stub[-8:] = struct.pack("<Q", entry_pa)
+        stub = bytes(stub)
+    else:
+        stub = struct.pack("<4I2Q", 0x58000080, 0x580000a1, 0xd61f0020,
+                           0xd503201f, ba_pa, entry_pa)
 
     open(os.path.join(args.out, "ram.bin"), "wb").write(img)
     open(os.path.join(args.out, "stub.bin"), "wb").write(stub)

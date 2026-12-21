@@ -1,0 +1,89 @@
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index 18c7467..dc594da 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -665,6 +665,61 @@ static struct pe_serial_functions dockchannel_uart_serial_functions =
+ #ifdef 	PI3_UART
+ vm_offset_t pi3_gpio_base_vaddr;
+ vm_offset_t pi3_aux_base_vaddr;
++vm_offset_t pi3_pl011_base_vaddr;
++
++/*
++ * PL011 console (QEMU raspi3b; also UART0 on a real BCM2837).
++ * Selected with pl011=1 so the default mini-UART path is unchanged.
++ */
++#define BCM2837_PL011_BASE	0x3F201000
++#define PL011_DR		0x00
++#define PL011_FR		0x18
++#define PL011_IBRD		0x24
++#define PL011_FBRD		0x28
++#define PL011_LCR_H		0x2C
++#define PL011_CR		0x30
++#define PL011_FR_TXFF		(1 << 5)
++#define PL011_FR_RXFE		(1 << 4)
++
++static int pi3_pl011_tr0(void)
++{
++	return (BCM2837_GET32(pi3_pl011_base_vaddr + PL011_FR) & PL011_FR_TXFF) ? 0 : 1;
++}
++
++static void pi3_pl011_td0(int c)
++{
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_DR, (uint32_t)c);
++}
++
++static int pi3_pl011_rr0(void)
++{
++	return (BCM2837_GET32(pi3_pl011_base_vaddr + PL011_FR) & PL011_FR_RXFE) ? 0 : 1;
++}
++
++static int pi3_pl011_rd0(void)
++{
++	return (int)(BCM2837_GET32(pi3_pl011_base_vaddr + PL011_DR) & 0xff);
++}
++
++static void pi3_pl011_init(void)
++{
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_CR, 0);
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_IBRD, 26);	/* 48 MHz / 16 / 115200 */
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_FBRD, 3);
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_LCR_H, 0x70);	/* 8N1, FIFO */
++	BCM2837_PUT32(pi3_pl011_base_vaddr + PL011_CR, 0x301);	/* UARTEN|TXE|RXE */
++}
++
++static struct pe_serial_functions pi3_pl011_serial_functions =
++{
++	.uart_init = pi3_pl011_init,
++	.uart_set_baud_rate = NULL,
++	.tr0 = pi3_pl011_tr0,
++	.td0 = pi3_pl011_td0,
++	.rr0 = pi3_pl011_rr0,
++	.rd0 = pi3_pl011_rd0
++};
++
+ static int pi3_uart_tr0(void)
+ {
+ 		return (int) BCM2837_GET32(BCM2837_AUX_MU_LSR_REG_V) & 0x20;
+@@ -766,6 +821,7 @@ serial_init(void)
+ #endif
+ #ifdef PI3_UART
+ 	uint32_t	is_pi3;
++	uint32_t	use_pl011;
+ #endif
+ 
+ 	if (uart_initted && gPESF) {
+@@ -792,6 +848,14 @@ serial_init(void)
+ 
+ #ifdef PI3_UART
+ #pragma unused(prop_value)
++	use_pl011 = 0;
++	if (PE_parse_boot_argn("pl011", &use_pl011, sizeof(use_pl011)) && use_pl011) {
++		pi3_pl011_base_vaddr = ml_io_map((vm_offset_t)BCM2837_PL011_BASE, 0x1000);
++		gPESF = &pi3_pl011_serial_functions;
++		gPESF->uart_init();
++		uart_initted = 1;
++		return 1;
++	}
+ 	is_pi3 = 0;
+ 	if (PE_parse_boot_argn("-pi3", &is_pi3, sizeof(is_pi3))) { // FIXME: remove the not operator after boot args are set up.
+ 		pi3_gpio_base_vaddr = ml_io_map((vm_offset_t)BCM2837_GPIO_BASE, BCM2837_GPIO_SIZE);
