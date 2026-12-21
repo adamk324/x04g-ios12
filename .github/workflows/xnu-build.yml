@@ -1,0 +1,73 @@
+name: xnu-4903-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      machine_config:
+        description: XNU MACHINE_CONFIG
+        default: BCM2837
+      kernel_config:
+        description: DEVELOPMENT / RELEASE / DEBUG
+        default: DEVELOPMENT
+      keep_going:
+        description: "make -k (collect all compile errors)"
+        default: "true"
+
+concurrency:
+  group: xnu-4903-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # macos-14 still ships Xcode 15.x. XNU 4903 is from 2018; a newer Xcode is
+    # more likely to break on removed flags or changed headers.
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch XNU 4903
+        run: |
+          git clone --depth 1 --branch xnu-4903.221.2 \
+            https://github.com/apple-oss-distributions/xnu xnu
+          git -C xnu log -1 --format='%H %ad %s' --date=iso
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          clang --version
+          echo "SDKROOT=$(xcrun --show-sdk-path)"
+          echo "ncpu=$(sysctl -n hw.ncpu)"
+
+      - name: Build
+        working-directory: xnu
+        env:
+          MACHINE_CONFIG: ${{ github.event.inputs.machine_config || 'BCM2837' }}
+          KERNEL_CONFIG: ${{ github.event.inputs.kernel_config || 'DEVELOPMENT' }}
+          KEEP_GOING: ${{ github.event.inputs.keep_going == 'false' && '' || '-k' }}
+        run: |
+          set -o pipefail
+          SDKROOT=$(xcrun --show-sdk-path)
+          make $KEEP_GOING \
+            ARCH_CONFIGS=ARM64 \
+            KERNEL_CONFIGS="$KERNEL_CONFIG" \
+            MACHINE_CONFIGS="$MACHINE_CONFIG" \
+            SDKROOT="$SDKROOT" \
+            -j"$(sysctl -n hw.ncpu)" 2>&1 | tee ../build.log
+
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p out
+          cp build.log out/ 2>/dev/null || true
+          find xnu/BUILD/obj -maxdepth 5 -name 'kernel.*' -exec cp {} out/ \; 2>/dev/null || true
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xnu-4903-build
+          path: out/
+          if-no-files-found: warn
+          retention-days: 14
