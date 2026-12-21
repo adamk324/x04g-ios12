@@ -57,6 +57,7 @@ jobs:
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
           make $KEEP_GOING \
+            RC_XBS=YES \
             ARCH_CONFIGS=ARM64 \
             KERNEL_CONFIGS="$KERNEL_CONFIG" \
             MACHINE_CONFIGS="$MACHINE_CONFIG" \
