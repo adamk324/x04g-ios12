@@ -29,8 +29,9 @@ jobs:
 
       - name: Apply build patches
         run: |
-          ls patches/xnu-4903
-          git -C xnu apply ../patches/xnu-4903/*.patch
+          cd xnu
+          ls ../patches/xnu-4903
+          git apply ../patches/xnu-4903/*.patch
 
       - name: Toolchain
         run: |
