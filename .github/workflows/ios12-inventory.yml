@@ -60,6 +60,12 @@ jobs:
             file "$v"/usr/lib/libSystem.B.dylib 2>/dev/null || true
           done
 
+      - name: Prune and measure
+        run: |
+          v=$(ls -d /Volumes/PeaceUpdate* | head -1)
+          echo "source: $v"
+          bash tools/prune_ios12.sh "$v" out/pruned
+
       - name: Detach
         if: always()
         run: |
