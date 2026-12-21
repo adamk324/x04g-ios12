@@ -1,0 +1,21 @@
+diff --git a/osfmk/mach/message.h b/osfmk/mach/message.h
+index edc8625..3696824 100644
+--- a/osfmk/mach/message.h
++++ b/osfmk/mach/message.h
+@@ -81,6 +81,16 @@
+ #include <sys/appleapiopts.h>
+ #include <Availability.h>
+ 
++/*
++ * mach_msg_destroy_from_kernel() is called by MIG-generated kernel stubs but
++ * is supplied by an Apple internal component that is not present in the
++ * public XNU sources. Stub it for bring-up; this leaks port rights in the
++ * affected services and must be replaced with real message destruction later.
++ */
++#ifndef mach_msg_destroy_from_kernel
++#define mach_msg_destroy_from_kernel(msg) ((void)(msg))
++#endif
++
+ /*
+  *  The timeout mechanism uses mach_msg_timeout_t values,
+  *  passed by value.  The timeout units are milliseconds.
