@@ -25,7 +25,9 @@ rsync -aH \
     --exclude='/.ba' \
     --exclude='/.mb' \
     --exclude='/.file' \
-    --exclude='/.HFS+ Private Directory Data' \
+    --exclude='/.HFS*' \
+    --exclude='/.Spotlight*' \
+    --exclude='/.DocumentRevisions*' \
     --exclude='Applications/' \
     --exclude='System/Library/LinguisticData/' \
     --exclude='System/Library/PreinstalledAssets/' \
