@@ -42,7 +42,14 @@ genuine iOS 12 installation cannot fit.
 Keeping the shared cache and pruning the above gives a rough floor near
 **2.9 GiB**. Against the 3.73 GiB eMMC that leaves ~0.8 GiB before boot-chain
 partitions and the data volume: tight, but potentially enough for a minimal
-root. The measured result is produced by `tools/prune_ios12.sh`.
+root.
+
+**Measured result** (CI run 50899738580, `tools/prune_ios12.sh`): the pruned
+root is **3.3 GiB** (`System` 2.8 GiB, `usr` 329 MiB, `private` 183 MiB). That
+fits the eMMC with only ~0.4 GiB to spare for the boot chain, data volume and
+apps - not "some left for apps". Meaningful app space would require either
+much more aggressive framework pruning (reducing functionality) or an
+external root.
 
 Notes:
 

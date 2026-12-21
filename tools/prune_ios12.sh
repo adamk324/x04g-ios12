@@ -47,4 +47,4 @@ du -sh "$MNT"/System "$MNT"/usr "$MNT"/private 2>/dev/null || true
 echo "---- sparse image bytes"
 ls -lh "$SPARSE"
 
-hdiutil detach "$MNT"
+hdiutil detach -force "$MNT" || true
