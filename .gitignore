@@ -1,7 +1,9 @@
 # Reference clones and cloned upstream sources (root only, not patches/xnu-4903)
 /ios-sweet/
 /xnu-4903/
+/xnu-4570/
 /xnu-8796/
+/pieboot/
 
 # Downloaded/generated firmware artifacts (Apple binaries, device dumps)
 out/
@@ -10,8 +12,9 @@ out/
 *.img
 *.bin
 
-# Local logs
+# Local logs and QEMU serial captures
 *.log
+serial*.txt
 
 # Python
 __pycache__/
