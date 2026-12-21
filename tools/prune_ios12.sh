@@ -20,11 +20,12 @@ echo "mounted $MNT"
 
 # First-match rsync rules: keep English/Base localizations, drop the rest.
 rsync -aH \
-    --exclude='.fseventsd/' \
-    --exclude='.Trashes/' \
-    --exclude='.ba/' \
-    --exclude='.mb/' \
-    --exclude='.HFS+ Private Directory Data/' \
+    --exclude='/.fseventsd' \
+    --exclude='/.Trashes' \
+    --exclude='/.ba' \
+    --exclude='/.mb' \
+    --exclude='/.file' \
+    --exclude='/.HFS+ Private Directory Data' \
     --exclude='Applications/' \
     --exclude='System/Library/LinguisticData/' \
     --exclude='System/Library/PreinstalledAssets/' \
