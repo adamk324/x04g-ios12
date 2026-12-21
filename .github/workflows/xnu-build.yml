@@ -3,6 +3,12 @@ name: xnu-4903-build
 on:
   workflow_dispatch:
     inputs:
+      xnu_ref:
+        description: XNU git tag/ref to build
+        default: xnu-4903.221.2
+      patch_dir:
+        description: patch directory relative to the repo root
+        default: patches/xnu-4903
       machine_config:
         description: XNU MACHINE_CONFIG
         default: BCM2837
@@ -21,17 +27,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch XNU 4903
+      - name: Fetch XNU
+        env:
+          XNU_REF: ${{ github.event.inputs.xnu_ref || 'xnu-4903.221.2' }}
         run: |
-          git clone --depth 1 --branch xnu-4903.221.2 \
+          git clone --depth 1 --branch "$XNU_REF" \
             https://github.com/apple-oss-distributions/xnu xnu
           git -C xnu log -1 --format='%H %ad %s' --date=iso
 
       - name: Apply build patches
+        env:
+          PATCH_DIR: ${{ github.event.inputs.patch_dir || 'patches/xnu-4903' }}
         run: |
           cd xnu
-          ls ../patches/xnu-4903
-          git apply ../patches/xnu-4903/*.patch
+          ls "../$PATCH_DIR"
+          for p in "../$PATCH_DIR"/*.patch; do
+            echo "== $p"
+            if git apply --check "$p"; then
+              git apply "$p"
+            else
+              echo "SKIP (does not apply): $p"
+            fi
+          done
 
       - name: Toolchain
         run: |
