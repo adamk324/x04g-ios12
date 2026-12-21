@@ -70,7 +70,6 @@ jobs:
           set -o pipefail
           SDKROOT=$(xcrun --show-sdk-path)
           make $KEEP_GOING \
-            RC_XBS=YES \
             BUILD_WERROR=0 \
             BUILD_LTO=0 \
             ARCH_CONFIGS=ARM64 \
