@@ -1,0 +1,31 @@
+diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
+index ec90cc7..71fcfca 100644
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -545,6 +545,26 @@ read_random(void * buffer, u_int numbytes)
+ {
+ 	int err;
+ 
++	if (prng.lock.mutex == NULL) {
++		/*
++		 * register_and_init_prng() comes from a closed platform
++		 * component this port does not have. Before it runs, use the
++		 * early DRBG. This is single-threaded early boot; the fallback
++		 * must not be relied on once SMP is running.
++		 */
++		uint8_t *out = (uint8_t *)buffer;
++
++		while (numbytes) {
++			uint64_t r = early_random();
++			u_int n = numbytes < sizeof(r) ? numbytes : (u_int)sizeof(r);
++
++			memcpy(out, &r, n);
++			out += n;
++			numbytes -= n;
++		}
++		return;
++	}
++
+ 	lck_mtx_lock(prng.lock.mutex);
+ 
+ 	/*
