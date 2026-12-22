@@ -87,11 +87,18 @@ Interrupt-masked watchdog: under TCG the scheduler maintenance path exceeded
 the ~1 s limit. `cpu-factor=100` (existing boot arg) suppresses it for QEMU
 testing; this is a harness tuning, not a hardware fix.
 
-Current blocker: a hang in the `mach_absolute_time` cold path, which re-reads
-`CNTPCT_EL0` (`ml_get_timebase`) until the value advances past
-`s_last_absolute_time`. PC is identical at 20 s and 45 s, so the monotonic
-retry never succeeds. Next: inspect `ml_get_hwclock`/`cpu_base_timebase` and
-`s_last_absolute_time` initialization for BCM2837.
+Current blocker: after the platform expert starts, CPU 0 spins with PC in
+`ml_get_timebase` (`CNTPCT_EL0` read). The FP chain shows
+`Call_continuation -> thread_terminate -> thread_apc_ast ->
+mach_absolute_time`, i.e. a scheduler/thread-termination loop repeatedly
+reading the timebase, not a fault in the clock code. The 10-try monotonic
+CAS loop in `mach_absolute_time` is unrolled and bounded, so the spin is in
+its caller.
+
+Fixed along the way: BCM2837 hardcoded the timebase to 1 MHz (the system
+timer) while `ml_get_hwclock()` reads `CNTPCT_EL0`. Patch 0015 reads
+`CNTFRQ_EL0` instead. `cpu-factor=100` suppresses the interrupt-masked
+watchdog under TCG.
 
 Tools: `tools/qemu_gdb.py` (gdbstub breakpoint and register dump),
 `tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
