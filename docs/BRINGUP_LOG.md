@@ -72,13 +72,26 @@ gdbstub, `tools/qemu_gdb.py`, and reading x0-x3):
 | `/chosen/memory-map` node | `arm_vm_prot_init`, `DTLookupEntry` |
 | `/defaults` node | `osfmk/arm/pmap.c:2774`, `err == kSuccess` |
 
-Current blocker: **no concrete platform-expert driver**. `IOPanicPlatform`
-panics with `Unable to find driver for this platform`. In the public XNU,
-`IOPlatformExpert`/`IODTPlatformExpert`/`ApplePlatformExpert` are abstract;
-the iOS platform kext is closed. This is the same wall ios-sweet crossed by
-writing its own `SweetPlatformExpert`. A minimal MT8167/BCM2837 platform
-expert that starts from the device-tree root and creates `/arm-io` nubs is
-the next kernel component.
+Platform expert: **solved for bring-up**. Patch 0013 adds
+`X04GPlatformExpert : IODTPlatformExpert` and replaces the panic fallback in
+the built-in config table. It matches on `IOProviderClass` alone and the base
+`configure()` creates the device-tree nubs. Serial output now shows
+`X04GPlatformExpert: started`.
+
+PRNG ordering: `register_and_init_prng()` is another closed-platform
+function and is never called in the public tree, so `read_random()` locked a
+NULL mutex during `IOPMrootDomain::start`. Patch 0014 falls back to the early
+DRBG until the platform PRNG is registered.
+
+Interrupt-masked watchdog: under TCG the scheduler maintenance path exceeded
+the ~1 s limit. `cpu-factor=100` (existing boot arg) suppresses it for QEMU
+testing; this is a harness tuning, not a hardware fix.
+
+Current blocker: a hang in the `mach_absolute_time` cold path, which re-reads
+`CNTPCT_EL0` (`ml_get_timebase`) until the value advances past
+`s_last_absolute_time`. PC is identical at 20 s and 45 s, so the monotonic
+retry never succeeds. Next: inspect `ml_get_hwclock`/`cpu_base_timebase` and
+`s_last_absolute_time` initialization for BCM2837.
 
 Tools: `tools/qemu_gdb.py` (gdbstub breakpoint and register dump),
 `tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
