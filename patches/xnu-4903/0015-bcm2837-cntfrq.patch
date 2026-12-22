@@ -1,0 +1,24 @@
+diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine.c
+index 4e734fb..d94942e 100644
+--- a/pexpert/arm/pe_identify_machine.c
++++ b/pexpert/arm/pe_identify_machine.c
+@@ -98,10 +98,18 @@ pe_identify_machine(boot_args * bootArgs)
+ 		tclk = 100000;	/* timer is at 100khz */
+ 
+ 	} else if (!strcmp(gPESoCDeviceType, "bcm2837-io")) {
++		uint64_t cntfrq = 0;
++
+ 		mclk = 1200000000;
+ 		hclk = mclk / 4;
+ 		pclk = hclk / 2;
+-		tclk = 1000000;
++		/*
++		 * ml_get_hwclock() reads CNTPCT_EL0, so the timebase must be
++		 * CNTFRQ_EL0. The old hardcoded 1 MHz (the system timer) made
++		 * every timeout run ~62x too long on QEMU and ~19x on a Pi.
++		 */
++		__asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(cntfrq));
++		tclk = cntfrq ? (uint32_t)cntfrq : 19200000;
+ 	} else
+ 		use_dt = 1;
+ 
