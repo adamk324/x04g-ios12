@@ -1,7 +1,7 @@
 # iOS 12 on X04G / MT8167 — porting plan
 
-Status: 2026-12-21, initial bring-up. Nothing has been booted on the clock from
-this project yet.
+Status: 2026-12-23. The kernel boots on the clock to a test program on a RAM
+disk; see HANDOFF.md section 11. No iOS files have been run.
 
 ## 1. Objective
 

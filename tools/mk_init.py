@@ -46,7 +46,9 @@ def compile_flat(src):
             f.write(LINKER_SCRIPT % (BASE + CODE))
         run("clang", "--target=aarch64-none-elf", "-O2", "-Wall", "-Wextra",
             "-Werror", "-ffreestanding", "-fno-stack-protector",
-            "-mgeneral-regs-only", "-c", src, "-o", obj)
+            "-mgeneral-regs-only",
+            "-ffixed-x18",      # XNU overwrites x18 on every return to user space
+            "-c", src, "-o", obj)
         run("ld.lld", "-T", script, "-o", elf, obj)
         run("llvm-objcopy", "-O", "binary", elf, flat)
         with open(flat, "rb") as f:

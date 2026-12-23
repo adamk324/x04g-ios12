@@ -54,10 +54,30 @@ FW_HOLES = [(0x54400000, 0x54500000, "persistent_ram"),
             (0x7F000000, 0x80000000, "LK/framebuffer")]
 
 
+# XNU's console palette (osfmk/console/video_console.c, vc_colors): 8 colours,
+# each as 8-, 16-, 32- and 30-bit values. This is the 32-bit column.
+VC_COLORS_32 = (0x000000, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF)
+
+
+def opaque_console(data):
+    """Give the console colours an alpha of 0xff. The clock's display blends the
+    framebuffer by alpha and XNU leaves it 0, which makes all text invisible."""
+    hits = [o for o in range(0, len(data) - 128, 4)
+            if data[o:o + 4] == b"\xff\xff\xff\xff" and
+            struct.unpack_from("<32I", data, o)[2::4] == VC_COLORS_32]
+    if len(hits) != 1:
+        raise SystemExit(f"console palette found {len(hits)} times in the kernel, expected 1")
+    data = bytearray(data)
+    for n, colour in enumerate(VC_COLORS_32):
+        struct.pack_into("<I", data, hits[0] + 16 * n + 8, 0xFF000000 | colour)
+    return bytes(data)
+
+
 def build_blob(kernel, ramdisk, cmdline, shim_path, m=CLOCK,
                fb=(FB_ADDR, FB_W, FB_H), uart=False, blob_base=BLOB_BASE):
     m = dict(m)
     data, segs, entry = parse_macho(kernel)
+    data = opaque_console(data)
     vbase = min(s["vmaddr"] for s in segs)
     vend = max(s["vmaddr"] + s["vmsize"] for s in segs)
     virt_base = vbase & ~(SZ_2M - 1)

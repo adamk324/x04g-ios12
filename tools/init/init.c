@@ -154,26 +154,81 @@ pattern(long i)
 	return (char)(i * 7 + (i >> 8) + (i >> 16));
 }
 
+/* What a failed read looked like. */
+struct mismatch {
+	long result;		/* last read(): 0 at the end of the file, or -errno */
+	long length;		/* bytes read */
+	long first, last;	/* offsets of the first and last wrong byte */
+	long wrong;		/* how many were wrong */
+	long got, want;		/* the first wrong byte */
+	long healed;		/* wrong bytes that were right when looked at again */
+};
+
+/* Reads the whole file even after a mismatch, to see how much is wrong. */
 static int
-pattern_file_ok(const char *path, long size)
+pattern_file(const char *path, long size, struct mismatch *m)
 {
 	char buf[4000];		/* deliberately not a multiple of the block size */
 	long f = open_file(path, O_RDONLY);
 	long at = 0, n;
 
+	m->length = m->first = m->last = m->wrong = m->got = m->want = m->healed = 0;
+	m->result = f;
 	if (f < 0) {
 		return 0;
 	}
 	while ((n = read_all(f, buf, sizeof(buf))) > 0) {
 		for (long i = 0; i < n; i++, at++) {
-			if (buf[i] != pattern(at)) {
-				sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
-				return 0;
+			char c = buf[i];
+
+			if (c == pattern(at)) {
+				continue;
 			}
+			if (m->wrong++ == 0) {
+				m->first = at;
+				m->got = (unsigned char)c;
+				m->want = (unsigned char)pattern(at);
+			}
+			m->last = at;
+			m->healed += *(volatile char *)&buf[i] == pattern(at);
 		}
 	}
 	sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
-	return n == 0 && at == size;
+	m->result = n;
+	m->length = at;
+	return n == 0 && at == size && m->wrong == 0;
+}
+
+static int
+pattern_file_ok(const char *path, long size)
+{
+	struct mismatch m;
+
+	return pattern_file(path, size, &m);
+}
+
+/* check() for a pattern file; explains a failure and how often it repeats. */
+static void
+check_pattern_file(long fd, const char *what, const char *path, long size)
+{
+	struct mismatch m, again;
+	int bad = 0;
+
+	if (check(fd, what, pattern_file(path, size, &m))) {
+		return;
+	}
+	report(fd, "init:   last read()", m.result);
+	report(fd, "init:   length", m.length);
+	report(fd, "init:   wrong bytes", m.wrong);
+	report(fd, "init:   first at", m.first);
+	report(fd, "init:   last at", m.last);
+	report(fd, "init:   got", m.got);
+	report(fd, "init:   want", m.want);
+	report(fd, "init:   right on second look", m.healed);
+	for (int i = 0; i < 20; i++) {
+		bad += !pattern_file(path, size, &again);
+	}
+	report(fd, "init:   bad in 20 more reads", bad);
 }
 
 static void
@@ -218,7 +273,13 @@ filesystem_tests(long fd)
 	check(fd, "read a symbolic link", n == 9 && link[0] == '/' && link[8] == 'd');
 	check(fd, "open through the symbolic link", file_is("/link", motd, sizeof(motd) - 1));
 	check(fd, "missing file gives ENOENT", open_file("/nothing", O_RDONLY) == -2);
-	check(fd, "read a 1 MiB file", pattern_file_ok("/big.bin", BIG_SIZE));
+	check_pattern_file(fd, "read a 1 MiB file", "/big.bin", BIG_SIZE);
+	bad = 0;
+	for (int i = 0; i < 50; i++) {
+		bad += !pattern_file_ok("/big.bin", BIG_SIZE);
+	}
+	check(fd, "read it 50 more times", bad == 0);
+	bad = 0;
 	for (int i = 0; i < MANY_FILES; i++) {
 		many_name(path, text, i);
 		bad += !file_is(path, text, sizeof(text));
@@ -257,7 +318,7 @@ filesystem_tests(long fd)
 	check(fd, "remove the directory", sys(SYS_rmdir, (u64)"/newdir", 0, 0, 0, 0, 0, 0) == 0);
 	check(fd, "delete the file", sys(SYS_unlink, (u64)"/new", 0, 0, 0, 0, 0, 0) == 0 &&
 	    open_file("/new", O_RDONLY) == -2);
-	check(fd, "old files still read correctly", pattern_file_ok("/big.bin", BIG_SIZE));
+	check_pattern_file(fd, "old files still read correctly", "/big.bin", BIG_SIZE);
 }
 
 struct shared {

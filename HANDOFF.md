@@ -32,6 +32,7 @@ project directory for the feasibility analysis.
 | Root pruning | **Works** | Pruned copy measured at 3.3 GiB |
 | Local QEMU on the user's PC | **Works** | QEMU 11.2; bare-metal PL011 test prints `PL011 HELLO` |
 | GDB stub debugging | **Works** | Hardware breakpoint at `_panic` VA returns x0–x3; `tools/qemu_threads.py` backtraces blocked threads |
+| MT8167 kernel on the clock | **Boots to user space** | 2026-12-23: `fastboot boot`, HFS+ root from a RAM disk, every `init.c` check passes; log on the panel (section 11) |
 | LK boot chain facts | Documented | From `X04G_LINUX` analysis of this unit's LK |
 
 ## 3. What is not working
@@ -40,10 +41,9 @@ project directory for the feasibility analysis.
   fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018)
   and the missing crypto (0019, 0020). HFS+ works from
   a RAM disk, but there is no storage driver, so iOS files are out of reach.
-- The MT8167 kernel has only run on QEMU `virt`, never on the clock.
-- No clock bootloader/shim has been built in this project yet.
+- On the clock the root is a RAM disk: there is no eMMC driver yet.
+- LK's "USB Transferring" text stays on top of the kernel's log.
 - No iOS userland has been run, only `tools/init/init.c`.
-- No framebuffer debugging path is implemented yet.
 
 ## 4. Repository layout
 
@@ -224,9 +224,35 @@ started by the loader at the blob's address -- boots to `init` (all 16 file
 checks, pthread) with QEMU's addresses. The boot image parses, its gzip
 round-trips, and nothing lands in firmware RAM.
 
-**Untested (needs the clock):** whether LK's 64N2 path hands our shim control at
-EL2 as assumed; the GIC base and the physical-timer IRQ 30 (stock Linux used the
-virtual timer, 27); the framebuffer address. These only resolve on the device.
+**Tested on the clock (2026-12-23):** LK runs the shim, the framebuffer address,
+the GIC and the physical timer (IRQ 30) are right, and the kernel boots to `init`.
+
+Three things matter on the clock that QEMU does not show:
+
+- The display blends by alpha. XNU's 32-bit console colours have alpha 0, so its
+  text was invisible; the image builder makes the palette opaque.
+- The shim turns the watchdog off, or a hang resets the clock in 10 to 25 s.
+- The shim cleans the caches for the image and the panel and sets `SCTLR_EL1`.
+  This is a precaution: it was added together with other changes and has not
+  been shown to be needed.
+
+LK's limits, from its disassembly: it runs at `0x56000000`, unpacks at most
+200 MB, and puts its device tree at `0x54000000`.
+
+### 6.8 Finding a hang on the clock (`tools/xnu_trace.py`)
+
+If a kernel shows no text, this makes a copy that draws a coloured bar before
+each of 37 early boot steps, and prints the first exception and panic in hex. It
+patches the built kernel, so no rebuild is needed:
+
+```
+python tools/xnu_trace.py --board clock --out out/kernel.trace.clock
+python tools/mk_x04g_boot.py --kernel out/kernel.trace.clock --stock <boot.bin> --out out/x04g-trace.img
+```
+
+`--board virt` makes one for QEMU, and `--stop-at N` tests the trace itself. The
+panel is mounted sideways, so rows appear as columns. `stub_x04g_spin.S` is a
+shim that only paints the panel green, to test the shim without a kernel.
 
 ## 7. Kernel patches (patches/xnu-4903/, applied in order)
 
@@ -293,6 +319,8 @@ virtual timer, 27); the framebuffer address. These only resolve on the device.
 | `tools/stub/stub.S`, `stub.bin` | AArch64 loader stub: PL011 marker, EL3→EL2→EL1 drop, jump to XNU; last 16 bytes are patched with `boot_args`/entry |
 | `tools/init/init.c`, `tools/mk_init.py` | first user program and the static Mach-O builder for it (clang and lld only) |
 | `tools/mk_hfs_image.sh`, `tools/set_init.py` | make HFS+ test volumes on a Mac (CI publishes them as `hfs-test*.img`), then put our program into one |
+| `tools/mk_x04g_boot.py`, `tools/stub/stub_x04g.S` | the clock's RAM-boot image and its shim (section 6.7) |
+| `tools/xnu_trace.py`, `tools/stub/trace.c` | draw early boot progress and exceptions on the panel (section 6.8) |
 | `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 
@@ -403,9 +431,22 @@ with a serial log and with only a 480x800 framebuffer. Two forced panics, an
 error message and a bad memory access, both end with a readable
 `==== What went wrong ====` on that screen.
 
+### Solved: first boot on the clock
+
+The first images showed a green flash and then nothing, which looked like an
+early hang. `tools/xnu_trace.py` showed interrupts arriving and user space
+starting: the kernel was running with transparent text (section 6.7).
+
+With visible text, one check failed on the clock only: `read a 1 MiB file`. The
+kernel was right. `init.c` was built without `-ffixed-x18`, and XNU overwrites
+`x18` on every return to user space, so an interrupt at the wrong instruction
+made a correct byte look wrong. **All code built for this user space needs
+`-ffixed-x18`.** With it, that check and 50 more full reads pass on the clock.
+
 ### Current
 
-No known crash or hang in QEMU. Nothing has run on the clock.
+No known crash or hang, in QEMU or on the clock. `vm_swap_create_file failed` in
+the clock's log is expected: the test root has nowhere to put a swap file.
 
 ## 12. Next step
 
@@ -421,10 +462,7 @@ harness: no drivers for devices the clock does not have.
    USB path (no `--serialport`) and a Windows reboot after installing UsbDk.
    Read one stream at a time: the clock restarted (power loss) during three
    parallel ADB reads.
-2. **Boot the kernel on the clock from RAM**, following the safety rules in
-   section 14. The image builder and shim now exist (`tools/mk_x04g_boot.py`,
-   `tools/stub/stub_x04g.S`); the HFS+ test root is a RAM disk, so no storage
-   driver is needed yet:
+2. **Done.** The kernel boots on the clock from RAM (2026-12-23):
 
    ```
    python tools/mk_x04g_boot.py \
@@ -433,11 +471,8 @@ harness: no drivers for devices the clock does not have.
    fastboot boot out/x04g-xnu.img        # RAM boot, writes nothing
    ```
 
-   The screen should flash green (the shim ran) then show the XNU boot log,
-   ending at `init: hello from user space`. A black screen means the shim did
-   not reach the framebuffer; a frozen green screen means the shim ran but XNU
-   did not (most likely the physical timer IRQ 30 or the GIC base). See the
-   x04g boot image notes below.
+   The screen flashes green (the shim ran), then shows the XNU log sideways,
+   ending at `init: all done, idling`. If it does not, use section 6.8.
 
 3. Write a driver for the clock's eMMC (MSDC0, `0x11120000`), read-only at
    first. The pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM, so
@@ -472,6 +507,9 @@ Known crypto limits:
 - The workflow applies all 30 patches on GitHub. The failure path was only
   tested by running the script locally.
 - That HFS+ roots, plain and journaled, can be read and written (section 11).
+- That the MT8167 kernel boots to `init.c` on the clock with every check
+  passing, and that the framebuffer is 480x800 a8r8g8b8 at `0x7f2c0000`. The
+  picture is sideways: the panel is mounted rotated.
 - That the kernel boots to `tools/init/init.c` from a RAM disk without a
   debugger: console output, system calls, timed sleeps and a second thread.
 - That the MT8167 kernel boots on QEMU `virt` with only a framebuffer, and that
@@ -491,11 +529,6 @@ Known crypto limits:
 
 - The BCM2837 kernel with patches 0028 to 0030. Its changed files compile, but
   the last one built and booted has 27 patches.
-- That the clock's panel shows the log upright. It is mounted rotated by 270
-  degrees and XNU's text console does not rotate, so expect sideways text.
-- That the clock's secure firmware leaves interrupts to the normal world as
-  `stub_virt.S` does. Stock Linux uses the virtual timer (interrupt 27); XNU
-  uses the physical one (30), which has not been seen working on the clock.
 - HFS+ beyond those checks: journal replay after a crash, volumes over 16 MiB,
   fragmented or compressed files, extended attributes, several users at once.
   No `fsck` has been run on a volume this kernel wrote to.
@@ -503,12 +536,8 @@ Known crypto limits:
   some of them there; the full comparison ran as an x86-64 build.
 - Most of the pthread code (0017, 0018). Registering, creating and ending one
   thread works; mutexes, condition variables and workqueues are untested.
-- That the X04G framebuffer has a stride of 480×4 and is a8r8g8b8 (from the
-  device tree only). Its address is measured: `0x7f2c0000`, 7 MiB, from the
-  bootloader's `atag,videolfb` on the clock. The upstream device tree's
-  `0x7f1c0000` is wrong.
 - That the pruned 3.3 GiB root leaves a usable data volume.
-- That these XNU patches will behave on real MT8167 hardware.
+- That the clock kernel is stable: it has only run for minutes, on one CPU.
 - The exact MT8167 variant (`MT8167A` is a teardown claim).
 - The stock Android userland ABI (unmeasured; likely 32-bit).
 - The true filesystem type of the mounted iOS root volume (the UDIF
