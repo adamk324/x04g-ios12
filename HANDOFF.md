@@ -25,7 +25,7 @@ project directory for the feasibility analysis.
 | Item | State | Evidence |
 |---|---|---|
 | XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
-| Kernel boots in QEMU raspi3b | **Partially** | Reaches network setup in `bsd_init`, then crashes in AES because no corecrypto functions are registered (section 11) |
+| Kernel boots in QEMU raspi3b | **Partially** | BSD, networking and crypto come up; it then waits for a root device in `IOFindBSDRoot` (section 11) |
 | PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
 | Platform expert | **Starts** | `X04GPlatformExpert: started` |
 | iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
@@ -37,8 +37,9 @@ project directory for the feasibility analysis.
 ## 3. What is not working
 
 - XNU does **not** finish booting. The hang after the platform expert is
-  fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018). It now
-  crashes in `tcp_init` for lack of corecrypto.
+  fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018)
+  and the missing crypto (0019, 0020). It now waits for a root device; there is
+  no storage driver or RAM disk yet.
 - No MT8167 machine config exists yet in XNU (only BCM2837).
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run.
@@ -49,7 +50,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       18 patches applied to XNU 4903 in order
+patches/xnu-4903/                       20 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -180,6 +181,8 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0016 platform-expert-max-cpus | `iokit/Kernel/X04GPlatformExpert.cpp` | `ml_get_max_cpus()` blocks the boot thread forever unless a closed platform kext causes `ml_init_max_cpus()`; call it with 1 (boot CPU only) |
 | 0017 import-libpthread-kext | `bsd/pthread/kext/` (new) | unmodified kernel files from Apple's `libpthread-330.220.2`, the release matching XNU 4903.221.2; `pthread.kext` is a separate project |
 | 0018 builtin-pthread | `bsd/pthread/kext/`, `bsd/pthread/pthread_shims.c`, `bsd/conf/files` | build that code into the kernel and register it from `pthread_init()` |
+| 0019 import-bearssl | `libkern/crypto/bearssl/` (new) | unmodified files from BearSSL (MIT), commit `7bea48e5` |
+| 0020 bearssl-crypto-functions | `libkern/crypto/bearssl_crypto.c` (new), `libkern/conf/files`, `bsd/kern/bsd_init.c` | fill `g_crypto_funcs`, which Apple's `corecrypto.kext` normally does; registered from `bsd_early_init()` |
 
 ## 8. Project files changed and why
 
@@ -207,15 +210,17 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | `tools/prune_ios12.sh` | copy the iOS root into a sparse HFS+ image, excluding languages/fonts/assets/apps; measure |
 | `tools/qemu_pieboot.sh` | build pieboot, adapt `boot_args` to 256 bytes, bundle the kernel, run QEMU (not working yet) |
 | `tools/stub/stub.S`, `stub.bin` | AArch64 loader stub: PL011 marker, EL3→EL2→EL1 drop, jump to XNU; last 16 bytes are patched with `boot_args`/entry |
+| `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 
 ## 9. Code and information from other projects
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 18 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 20 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
+| BearSSL (`bearssl.org`) | MIT | AES, DES, GHASH, ChaCha20, MD5, SHA-512 and RSA code (patch 0019, licence included) |
 | `dipa-studio/ios-sweet` | MIT | Architecture reference for XNU porting; its `qemu-sweet.py`/`mkadt.py` informed our QEMU/image tools. Its patches were **not** reused (only 1/81 applies to 4903) |
 | `blueberrypieos/pieboot` | BSD-2-Clause | Reference XNU bootloader; `qemu_pieboot.sh` builds it with a 256-byte `boot_args` adaptation. Not yet booting |
 | `mouseos/xnu_*` (Benesse A04BR3) | MIT (`LICENSE.port`) | Design reference for an MT8167 XNU shim/ADT; no code copied |
@@ -232,7 +237,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | Direct EL3→EL1 `eret` | `Illegal exception return at EL3`; EL3→EL2→EL1 works |
 | XNU 4570 / iOS 11.4.1 build | Public makefiles support only X86_64/X86_64H; no ARM64 build path |
 | `macos-14` runner label | Job cancelled instantly (label unavailable) |
-| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue. `macos-15` works but once queued over 14 min; `macos-26` (Xcode 26.6) started at once and builds the kernel |
+| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue. `macos-15` works but once queued over 14 min; `macos-26` (Xcode 26.6) works too, but both sometimes queue for over 10 min. Queue the same commit on both and cancel the slower one |
 | Actions artifact upload | Account storage quota exhausted; release assets used instead |
 | `timebase_validation=0` | Did not remove the current spin |
 | Many assym extractor variants | Fixed by patch 0003 + 0006 (numeric `.quad`) |
@@ -272,31 +277,39 @@ Evidence:
 0017 and 0018 build Apple's pthread kext code into the kernel. Built in CI run
 `51390786419`; `pthread_init` now passes in QEMU, with and without a debugger.
 
-### Current: no corecrypto
+### Solved: no corecrypto
 
-Shortly after `DLIL: running SUM16 self-tests ... PASSED`:
+`tcp_init` crashed because `g_crypto_funcs` was NULL. Patches 0019 and 0020
+supply the table from BearSSL. Built in CI run `51398435469`.
+
+### Current: waiting for a root device
+
+No panic. Serial ends at `bsd_autoconf: calling kminit`. The boot thread
+(`tools/qemu_threads.py`) is in:
 
 ```
-panic: Kernel data abort, far 0x78
-  bsd_init -> domaininit -> in_dinit -> tcp_init -> aes_encrypt_key128
+bsd_init -> IOFindBSDRoot -> IOService::waitForMatchingService
 ```
 
-`g_crypto_funcs` is NULL. `0x78` is the offset of `ccaes_cbc_encrypt` in
-`struct crypto_functions` (`libkern/libkern/crypto/register_crypto.h`). The
-table is normally filled by the separate `corecrypto.kext` through
-`register_crypto_functions()`; nothing in the public tree calls it.
+Expected: nothing in this port publishes a disk.
 
 ## 12. Next step
 
-1. Provide the crypto function table: digests, HMAC, AES modes, DES, RC4,
-   ChaCha20-Poly1305, RNG and RSA. Check the licence first: Apple's published
-   corecrypto source has its own licence, not the APSL, and this repository
-   is public. The alternative is permissively licensed code behind the same
-   interface. `register_and_init_prng()` (patch 0014) is a related gap.
-   When linking kext code into the kernel, check `config/*.exports` aliases:
-   `vm_fault`, `mach_vm_map` and `mach_vm_allocate` are `*_external` inside it.
-2. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
-   for an `IORTC` resource, and this port has no RTC driver.
+1. Give the kernel a root filesystem. Investigate a RAM disk first: it needs
+   no storage driver, only an ADT entry from `tools/xnu4903_image.py`. Check
+   which filesystem this kernel can mount; HFS+ and APFS are separate projects,
+   not part of XNU.
+2. Add an RTC resource. `IOKitInitializeTime()` waits 30 s for `IORTC` on
+   every boot (confirmed with `tools/qemu_threads.py`).
+   Known crypto limits:
+   - AES-ECB/CTR, DES-CBC, RC4, Blowfish, CAST and XTS padding are NULL; no
+     kernel source uses them.
+   - ChaCha20-Poly1305 `incnonce` returns an error (unused, undocumented).
+   - Random numbers come from `read_random()`, which patch 0014 still backs
+     with the early-boot generator. It is seeded only from
+     `/chosen/random-seed` and is not safe with more than one CPU.
+     `register_and_init_prng()` must be solved before real use.
+   - AES is constant-time software, so it is slow.
 3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
    way to release the secondaries. `ml_init_max_cpus(1)` must be raised then;
    only its first call takes effect.
@@ -310,17 +323,23 @@ table is normally filled by the separate `corecrypto.kext` through
 - The kernel runs in QEMU, prints to the PL011 console, and starts the
   platform expert.
 - The hang's cause, and that a CI-built kernel with patch 0016 boots past it.
-- That `pthread_init` passes with patches 0017 and 0018.
-- The workflow applies all 18 patches on GitHub. The failure path was only
+- That `pthread_init` passes with patches 0017 and 0018, and `tcp_init` with
+  0019 and 0020.
+- The workflow applies all 20 patches on GitHub. The failure path was only
   tested by running the script locally.
-- All 18 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- All 20 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
+- The crypto code of patch 0020 matches OpenSSL on thousands of random inputs
+  per algorithm and exact arithmetic on Poly1305 edge cases, as an x86-64
+  build on the PC (`tools/tests/crypto`).
 - iOS 12.5.8 root DMG is unencrypted APFS; 4.1 GiB used; pruned copy 3.3 GiB.
 - IPSW root sizes for iOS 7–12.
 - QEMU raspi3b executes bare-metal AArch64 and captures PL011 output.
 
 **Assumed, not yet verified:**
 
+- That every algorithm in patch 0020 is right on arm64. Boot only exercises
+  some of them there; the full comparison ran as an x86-64 build.
 - That the pthread code (0017, 0018) works for real user threads. Only
   `pthread_init` has run; there is no userland yet.
 - That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
