@@ -1,0 +1,296 @@
+diff --git a/bsd/conf/Makefile.template b/bsd/conf/Makefile.template
+index c38c2ff..5f0962a 100644
+--- a/bsd/conf/Makefile.template
++++ b/bsd/conf/Makefile.template
+@@ -262,6 +262,51 @@ OBJS_NO_PACKED_ADDRESS =    \
+ 
+ $(foreach file,$(OBJS_NO_PACKED_ADDRESS),$(eval $(call add_perfile_cflags,$(file),-Wno-address-of-packed-member)))
+ 
++# Apple's HFS+ kext sources, built in (see bsd/hfs/hfs_builtin_prefix.h)
++OBJS_HFS = \
++		hfs_builtin.o \
++		BTree.o \
++		BTreeAllocate.o \
++		BTreeMiscOps.o \
++		BTreeNodeOps.o \
++		BTreeNodeReserve.o \
++		BTreeScanner.o \
++		BTreeTreeOps.o \
++		BTreeWrapper.o \
++		CatalogUtilities.o \
++		FileExtentMapping.o \
++		FileIDsServices.o \
++		MacOSStubs.o \
++		UnicodeWrappers.o \
++		VolumeAllocation.o \
++		hfs_attrlist.o \
++		hfs_btreeio.o \
++		hfs_catalog.o \
++		hfs_chash.o \
++		hfs_cnode.o \
++		hfs_cprotect.o \
++		hfs_endian.o \
++		hfs_extents.o \
++		hfs_fsinfo.o \
++		hfs_hotfiles.o \
++		hfs_journal.o \
++		hfs_key_roll.o \
++		hfs_link.o \
++		hfs_lookup.o \
++		hfs_notification.o \
++		hfs_quota.o \
++		hfs_readwrite.o \
++		hfs_resize.o \
++		hfs_search.o \
++		hfs_vfsops.o \
++		hfs_vfsutils.o \
++		hfs_vnops.o \
++		hfs_xattr.o \
++		rangelist.o \
++		hfs_encodinghint.o \
++
++$(foreach file,$(OBJS_HFS),$(eval $(file)_CFLAGS_ADD += -include hfs/hfs_builtin_prefix.h))
++
+ #
+ # This rule insures that the subr_prof.c does NOT get compiled with
+ # profiling. It implements mcount() and profiling it leads to recursion.
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 9dbafb7..16331d5 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -388,6 +388,47 @@ bsd/pthread/kext/pthread_kext_init.c	standard
+ bsd/pthread/kext/pthread_support.c	standard
+ bsd/pthread/kext/pthread_synch.c	standard
+ 
++bsd/hfs/hfs_builtin.c	standard
++bsd/hfs/core/BTree.c	standard
++bsd/hfs/core/BTreeAllocate.c	standard
++bsd/hfs/core/BTreeMiscOps.c	standard
++bsd/hfs/core/BTreeNodeOps.c	standard
++bsd/hfs/core/BTreeNodeReserve.c	standard
++bsd/hfs/core/BTreeScanner.c	standard
++bsd/hfs/core/BTreeTreeOps.c	standard
++bsd/hfs/core/BTreeWrapper.c	standard
++bsd/hfs/core/CatalogUtilities.c	standard
++bsd/hfs/core/FileExtentMapping.c	standard
++bsd/hfs/core/FileIDsServices.c	standard
++bsd/hfs/core/MacOSStubs.c	standard
++bsd/hfs/core/UnicodeWrappers.c	standard
++bsd/hfs/core/VolumeAllocation.c	standard
++bsd/hfs/core/hfs_attrlist.c	standard
++bsd/hfs/core/hfs_btreeio.c	standard
++bsd/hfs/core/hfs_catalog.c	standard
++bsd/hfs/core/hfs_chash.c	standard
++bsd/hfs/core/hfs_cnode.c	standard
++bsd/hfs/core/hfs_cprotect.c	standard
++bsd/hfs/core/hfs_endian.c	standard
++bsd/hfs/core/hfs_extents.c	standard
++bsd/hfs/core/hfs_fsinfo.c	standard
++bsd/hfs/core/hfs_hotfiles.c	standard
++bsd/hfs/core/hfs_journal.c	standard
++bsd/hfs/core/hfs_key_roll.c	standard
++bsd/hfs/core/hfs_link.c	standard
++bsd/hfs/core/hfs_lookup.c	standard
++bsd/hfs/core/hfs_notification.c	standard
++bsd/hfs/core/hfs_quota.c	standard
++bsd/hfs/core/hfs_readwrite.c	standard
++bsd/hfs/core/hfs_resize.c	standard
++bsd/hfs/core/hfs_search.c	standard
++bsd/hfs/core/hfs_vfsops.c	standard
++bsd/hfs/core/hfs_vfsutils.c	standard
++bsd/hfs/core/hfs_vnops.c	standard
++bsd/hfs/core/hfs_xattr.c	standard
++bsd/hfs/core/rangelist.c	standard
++bsd/hfs/hfs_encodings/hfs_encodinghint.c	standard
++
+ bsd/kern/bsd_init.c			standard
+ ./init_sysent.c				standard
+ bsd/kern/kdebug.c			standard
+diff --git a/bsd/hfs/core/hfs_iokit.h b/bsd/hfs/core/hfs_iokit.h
+index d31a062..b9dc85f 100644
+--- a/bsd/hfs/core/hfs_iokit.h
++++ b/bsd/hfs/core/hfs_iokit.h
+@@ -30,7 +30,11 @@
+ #define hfs_iokit_h
+ 
+ #include <sys/cdefs.h>
++#include <stdint.h>
++#include <mach/kern_return.h>
++#if CONFIG_PROTECT
+ #include <AppleKeyStore/AppleKeyStoreFSServices.h>
++#endif
+ 
+ __BEGIN_DECLS
+ 
+@@ -42,6 +46,7 @@ void hfs_iterate_media_with_content(const char *content_uuid_cstring,
+ 									void *arg);
+ kern_return_t hfs_get_platform_serial_number(char *serial_number_str,
+ 											 uint32_t len);
++#if CONFIG_PROTECT
+ int hfs_unwrap_key(aks_cred_t access, const aks_wrapped_key_t wrapped_key_in,
+ 				   aks_raw_key_t key_out);
+ int hfs_rewrap_key(aks_cred_t access, cp_key_class_t dp_class,
+@@ -51,6 +56,7 @@ int hfs_new_key(aks_cred_t access, cp_key_class_t dp_class,
+ 				aks_raw_key_t key_out, aks_wrapped_key_t wrapped_key_out);
+ int hfs_backup_key(aks_cred_t access, const aks_wrapped_key_t wrapped_key_in,
+ 				   aks_wrapped_key_t wrapped_key_out);
++#endif
+ 
+ __END_DECLS
+ 
+diff --git a/bsd/hfs/hfs_builtin.c b/bsd/hfs/hfs_builtin.c
+new file mode 100644
+index 0000000..c7192df
+--- /dev/null
++++ b/bsd/hfs/hfs_builtin.c
+@@ -0,0 +1,79 @@
++/*
++ * Registers the built-in HFS+ code. Replaces the kext's hfs_iokit.cpp and
++ * the separate encodings kext, which only the original HFS format needs.
++ *
++ * Copyright (c) 2026 the x04g-ios12 authors
++ * SPDX-License-Identifier: APSL-2.0
++ */
++#include <sys/mount.h>
++#include <sys/systm.h>
++#include <sys/vnode.h>
++#include <mach/kern_return.h>
++
++#include "core/hfs.h"
++#include "core/hfs_dbg.h"
++#include "core/hfs_iokit.h"
++
++extern struct vnodeopv_desc hfs_vnodeop_opv_desc;
++extern struct vnodeopv_desc hfs_specop_opv_desc;
++extern struct vnodeopv_desc hfs_fifoop_opv_desc;
++extern struct vfsops hfs_vfsops;
++
++void hfs_builtin_init(void);
++
++#ifndef panic_on_assert
++bool panic_on_assert = true;	/* bring-up: stop at the first inconsistency */
++#endif
++
++/* Called from bsd_init() after vfsinit() and before the root is mounted. */
++void
++hfs_builtin_init(void)
++{
++	static struct vnodeopv_desc *op_descs[] = {
++		&hfs_vnodeop_opv_desc,
++		&hfs_specop_opv_desc,
++		&hfs_fifoop_opv_desc,
++	};
++	struct vfs_fsentry vfe = {
++		.vfe_vfsops = &hfs_vfsops,
++		.vfe_vopcnt = sizeof(op_descs) / sizeof(op_descs[0]),
++		.vfe_opvdescs = op_descs,
++		.vfe_fsname = "hfs",
++		.vfe_flags = (VFS_TBLNOTYPENUM | VFS_TBLLOCALVOL | VFS_TBLREADDIR_EXTENDED |
++		    VFS_TBL64BITREADY | VFS_TBLVNOP_PAGEOUTV2 | VFS_TBLVNOP_PAGEINV2 |
++		    VFS_TBLTHREADSAFE | VFS_TBLCANMOUNTROOT | VFS_TBLNATIVEXATTR),
++	};
++	vfstable_t handle;
++	int error;
++
++	/* The vnode operations are used as soon as the entry is added. */
++	hfs_init_zones();
++	hfs_sysctl_register();
++	error = vfs_fsadd(&vfe, &handle);
++	if (error) {
++		printf("hfs: vfs_fsadd failed: %d\n", error);
++	}
++}
++
++/* No IOMedia objects exist on this port, so there is nothing to look up. */
++int
++hfs_is_ejectable(const char *cdev_name __unused)
++{
++	return 0;
++}
++
++void
++hfs_iterate_media_with_content(const char *content_uuid_cstring __unused,
++    int (*func)(const char *bsd_name, const char *uuid_str, void *arg) __unused,
++    void *arg __unused)
++{
++}
++
++kern_return_t
++hfs_get_platform_serial_number(char *serial_number_str, uint32_t len)
++{
++	if (len > 0) {
++		serial_number_str[0] = '\0';
++	}
++	return KERN_NOT_SUPPORTED;
++}
+diff --git a/bsd/hfs/hfs_builtin_prefix.h b/bsd/hfs/hfs_builtin_prefix.h
+new file mode 100644
+index 0000000..390c283
+--- /dev/null
++++ b/bsd/hfs/hfs_builtin_prefix.h
+@@ -0,0 +1,49 @@
++/*
++ * Force-included before every HFS+ source file (see bsd/conf/Makefile.template).
++ *
++ * The code in this directory is Apple's HFS+ kext, linked into the kernel
++ * because this port cannot load kexts. This header replaces the kext's
++ * kext-config.h and gives the code the view of the kernel it was written for.
++ */
++#ifndef _HFS_BUILTIN_PREFIX_H_
++#define _HFS_BUILTIN_PREFIX_H_
++
++/*
++ * The exported view of these headers needs TargetConditionals.h, which a
++ * -nostdinc kernel build does not have, or lacks arm_saved_state_t, which
++ * vm/pmap.h uses with CONFIG_PGTRACE. Include them before switching views.
++ */
++#include <kern/debug.h>
++#include <mach/resource_monitors.h>
++#include <mach/thread_status.h>
++#include <net/kpi_interface.h>
++#include <sys/process_policy.h>
++
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++
++/*
++ * Kexts get these functions through export aliases in config/. The
++ * kernel's own functions with the plain names take different arguments.
++ */
++#include <mach/mach_types.h>
++#include <sys/types.h>
++#undef kalloc
++#define kalloc		kalloc_external
++#define sysctlbyname	kernel_sysctlbyname
++#define ubc_create_upl	ubc_create_upl_external
++
++/* Features. The kernel's own options are not meant for this code. */
++#undef CONFIG_PROTECT		/* per-file encryption needs Apple's key store */
++#undef CONFIG_SEARCHFS		/* searchfs() is off in embedded kernels */
++#undef HFS_COMPRESSION
++#undef FIFO
++#undef QUOTA
++#undef NAMEDSTREAMS
++#define HFS_COMPRESSION		1
++#define FIFO			1
++#define QUOTA			1
++#define NAMEDSTREAMS		1
++#define CONFIG_HFS_DIRLINK	1
++
++#endif /* _HFS_BUILTIN_PREFIX_H_ */
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 1231ebb..2217d8b 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -747,6 +747,11 @@ bsd_init(void)
+ 	/* Initialize the file systems. */
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
++	{
++		extern void hfs_builtin_init(void);
++
++		hfs_builtin_init();
++	}
+ 
+ #if CONFIG_PROC_UUID_POLICY
+ 	/* Initial proc_uuid_policy subsystem */
