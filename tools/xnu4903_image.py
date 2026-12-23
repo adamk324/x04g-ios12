@@ -86,7 +86,7 @@ def serialize(node):
     return bytes(out)
 
 
-def build_adt(cmdline):
+def build_adt(ramdisk=None):
     root = Node("device-tree")
 
     chosen = root.child(Node("chosen"))
@@ -99,7 +99,10 @@ def build_adt(cmdline):
     chosen.prop("random-seed", os.urandom(64))
     # arm_vm_prot_init() asserts that chosen/memory-map exists. An empty node is
     # enough: the TrustCache lookup inside it fails gracefully.
-    chosen.child(Node("memory-map"))
+    memory_map = chosen.child(Node("memory-map"))
+    if ramdisk:
+        # IOFindBSDRoot() turns this (physical base, size) into /dev/md0.
+        memory_map.prop("RAMDisk", u64(*ramdisk))
 
     # osfmk/arm/pmap.c asserts DTLookupEntry("/defaults") succeeds, then reads
     # the optional pmap-io-ranges property. An empty node is enough.
@@ -163,6 +166,7 @@ def main():
     ap.add_argument("--out", default="out/qemu")
     ap.add_argument("--phys-base", type=lambda s: int(s, 0), default=0x10000000)
     ap.add_argument("--cmdline", default="debug=0x8 serial=3 keepsyms=1 -noprogress pl011=1")
+    ap.add_argument("--ramdisk", help="file to pass as RAM disk md0; add rd=md0 to --cmdline")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -172,8 +176,14 @@ def main():
     virt_base = vbase & ~(SZ_2M - 1)
     phys_base = args.phys_base & ~(SZ_2M - 1)
 
-    adt = build_adt(args.cmdline)
-    dt_off = align_up(vend - virt_base, SZ_16K)
+    rd_off = align_up(vend - virt_base, SZ_16K)
+    disk = b""
+    if args.ramdisk:
+        with open(args.ramdisk, "rb") as f:
+            disk = f.read()
+    disk_size = align_up(len(disk), SZ_16K)
+    adt = build_adt((phys_base + rd_off, disk_size) if disk else None)
+    dt_off = rd_off + disk_size
     ba_off = align_up(dt_off + len(adt), SZ_16K)
     top_off = align_up(ba_off + 384, SZ_16K)
 
@@ -191,6 +201,7 @@ def main():
     ba_pa = phys_base + ba_off
     ba = build_boot_args(virt_base, phys_base, phys_base + top_off,
                          virt_base + dt_off, len(adt), args.cmdline)
+    img[rd_off:rd_off + len(disk)] = disk
     img[dt_off:dt_off + len(adt)] = adt
     img[ba_off:ba_off + len(ba)] = ba
 
@@ -219,6 +230,8 @@ def main():
     print(f"segments : {len(segs)}  va 0x{vbase:x}-0x{vend:x}  entry 0x{entry:x}")
     print(f"virtBase : 0x{virt_base:x}")
     print(f"physBase : 0x{phys_base:x}")
+    if disk:
+        print(f"RAM disk : pa 0x{phys_base + rd_off:x}  {disk_size} bytes")
     print(f"ADT      : pa 0x{adt_pa:x}  {len(adt)} bytes")
     print(f"boot_args: pa 0x{ba_pa:x}  {len(ba)} bytes")
     print(f"entry_pa : 0x{entry_pa:x}")
