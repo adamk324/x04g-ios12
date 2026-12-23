@@ -1,0 +1,13 @@
+diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
+index 65dd486..465b955 100644
+--- a/config/MASTER.arm64.bcm2837
++++ b/config/MASTER.arm64.bcm2837
+@@ -26,7 +26,7 @@
+ #  BSD_DEBUG =      [ BSD_BASE config_imageboot config_coredump pgo config_vnguard ]
+ #  FILESYS_BASE =   [ devfs fifo fs_compression config_mnt_rootsnap config_protect config_fse routefs quota namedstreams ]
+ #  FILESYS_RELEASE= [ FILESYS_BASE ]
+-#  FILESYS_DEV =    [ FILESYS_BASE fdesc ]
++#  FILESYS_DEV =    [ FILESYS_BASE fdesc mockfs ]
+ #  FILESYS_DEBUG =  [ FILESYS_BASE fdesc ]
+ #  NFS =            [ nfsclient nfsserver ]
+ #  NETWORKING =     [ inet tcpdrop_synfin bpfilter inet6 ipv6send if_bridge traffic_mgt dummynet ah_all_crypto packet_mangler if_fake ]
