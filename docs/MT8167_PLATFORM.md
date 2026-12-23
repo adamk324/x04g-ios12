@@ -1,6 +1,8 @@
 # MT8167 platform bring-up for XNU 4903
 
-Status: design note, no code compiled yet.
+Status: patch 0028 implements the machine config, GICv2, timer and console.
+Sections 3 and 5 are the original design note; the patch differs in places (the
+timer needs no change in `start.s`, and secondary CPUs are not started yet).
 
 ## 1. Why BCM2837 is the baseline
 

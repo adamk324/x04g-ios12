@@ -40,7 +40,7 @@ project directory for the feasibility analysis.
   fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018)
   and the missing crypto (0019, 0020). HFS+ works from
   a RAM disk, but there is no storage driver, so iOS files are out of reach.
-- No MT8167 machine config exists yet in XNU (only BCM2837).
+- An MT8167 machine config exists (patch 0028) but has not been built or booted yet.
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run, only `tools/init/init.c`.
 - No framebuffer debugging path is implemented yet.
@@ -50,7 +50,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       27 patches applied to XNU 4903 in order
+patches/xnu-4903/                       28 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -161,11 +161,36 @@ python tools/qemu_threads.py --kernel out/kernel.development.bcm2837.unstripped
 Its structure offsets are for this kernel config. `lldb` can also attach with
 `gdb-remote 127.0.0.1:1234`.
 
-### 6.5 Rebuild the loader stub (only if `tools/stub/stub.S` changes)
+### 6.5 MT8167 kernels
+
+Build with `-f machine_config=MT8167`; the kernel is `kernel.development.mt8167`.
+QEMU's `virt` machine stands in for the clock: Cortex-A35, a GICv2 behind
+secure firmware, and RAM at `0x40000000`. To log to a 480x800 framebuffer with
+no serial port, as on the clock:
+
+```
+python tools/xnu4903_image.py --machine virt --kernel out/kernel.development.mt8167.unstripped \
+  --out out/qemu-mt --ramdisk out/hfs-root.img --screen 480x800 --no-uart \
+  --cmdline "debug=0x8 keepsyms=1 -noprogress cpu-factor=100 rd=md0"
+```
+
+Run the printed command with `-qmp tcp:127.0.0.1:4444,server,nowait` added, and
+use `tools/qemu_screen.py` to see the screen. Leave out `--screen` and
+`--no-uart` and add `serial=3` for a serial log.
+
+### 6.6 Rebuild the loader stub (only if `tools/stub/stub.S` changes)
 
 ```
 zig cc --target=aarch64-freestanding -nostdlib -o out/stub.elf tools/stub/stub.S
 llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
+```
+
+The same for `stub_virt.S`, with LLVM only (the `.bin` files are not in git):
+
+```
+clang --target=aarch64-none-elf -c -x assembler-with-cpp tools/stub/stub_virt.S -o out/stub.o
+ld.lld --image-base=0 -Ttext=0x40200000 -e 0 -o out/stub.elf out/stub.o
+llvm-objcopy -O binary -j .text out/stub.elf tools/stub/stub_virt.bin
 ```
 
 ## 7. Kernel patches (patches/xnu-4903/, applied in order)
@@ -199,6 +224,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0025 import-hfs-kext | `bsd/hfs/` (new) | unmodified kernel files from Apple's `hfs-407.30.1`; the release matching this XNU (407.200.4) was published without its kernel source |
 | 0026 builtin-hfs | `bsd/hfs/hfs_builtin*`, `bsd/conf/`, `bsd/kern/bsd_init.c` | build HFS+ into the kernel and register it after `vfsinit()`; per-file encryption and the original HFS format are off |
 | 0027 mockfs-require-macho | `bsd/miscfs/mockfs/mockfs_vfsops.c` | mockfs accepted any disk and is tried first, so HFS+ could never be root |
+| 0028 mt8167-board | `osfmk/arm64/gic.c` (new), `pexpert/`, `config/MASTER.arm64.mt8167` (new) | MT8167 machine config: GICv2, timer as IRQ 30, 16550 console, and the log on the framebuffer from early boot |
 
 ## 8. Project files changed and why
 
@@ -220,6 +246,8 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | `tools/qemu_gdb.py` | minimal GDB-RSP client for QEMU: breakpoints, registers, memory strings |
 | `tools/qemu_threads.py` | backtrace all XNU threads, including blocked ones, over the gdbstub |
 | `tools/apply_patches.sh` | apply the patch queue in order; fail on the first patch that does not apply |
+| `tools/qemu_screen.py` | save the guest framebuffer as a PNG |
+| `tools/stub/stub_virt.S` | loader stub for the MT8167 kernel on QEMU virt: secure-world interrupt setup, EL3 to EL1 |
 | `tools/qmp_regs.py` | QMP register/memory queries |
 | `tools/mk_pi_image.py` | wrap a raw AArch64 binary in the Linux arm64 Image header |
 | `tools/run_qemu_visible.ps1` | launch QEMU in a visible console with serial on stdio; optional RAM image |
@@ -235,7 +263,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 27 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 28 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
 | BearSSL (`bearssl.org`) | MIT | AES, DES, GHASH, ChaCha20, MD5, SHA-512 and RSA code (patch 0019, licence included) |
@@ -339,8 +367,9 @@ No known crash or hang. The kernel has nothing more to run.
 The clock is the target, so work goes to its hardware. QEMU stays a test
 harness: no drivers for devices the clock does not have.
 
-1. Add an MT8167 machine config: GIC-400, generic timer, 8250 UART. XNU only
-   has BCM2837 today. See `docs/MT8167_PLATFORM.md`.
+1. Build the MT8167 machine config (patch 0028) in CI and boot it on QEMU
+   `virt`, first with serial and then with only a framebuffer. There is no
+   UART adapter for the clock, so its log must appear on the screen.
 2. Build the LK shim and boot the kernel on the clock from RAM with
    `fastboot boot`, following the safety rules in section 14. The HFS+ test
    root works as a RAM disk, so no storage driver is needed yet:
@@ -385,7 +414,9 @@ Known crypto limits:
 - That HFS+ roots, plain and journaled, can be read and written (section 11).
 - That the kernel boots to `tools/init/init.c` from a RAM disk without a
   debugger: console output, system calls, timed sleeps and a second thread.
-- All 27 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- That a Cortex-A35 in the normal world gets the timer as GIC interrupt 30 on
+  QEMU `virt` after `stub_virt.S` (bare-metal probe).
+- All 28 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - The crypto code of patch 0020 matches OpenSSL on thousands of random inputs
   per algorithm and exact arithmetic on Poly1305 edge cases, as an x86-64
@@ -396,6 +427,9 @@ Known crypto limits:
 
 **Assumed, not yet verified:**
 
+- That the MT8167 kernel links and boots. Its changed files compile locally.
+- That the clock's secure firmware leaves interrupts to the normal world as
+  `stub_virt.S` does, and that LK leaves the framebuffer at `0x7f1c0000`.
 - HFS+ beyond those checks: journal replay after a crash, volumes over 16 MiB,
   fragmented or compressed files, extended attributes, several users at once.
   No `fsck` has been run on a volume this kernel wrote to.
