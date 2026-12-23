@@ -104,3 +104,7 @@ Tools: `tools/qemu_gdb.py` (gdbstub breakpoint and register dump),
 `tools/qmp_regs.py` (QMP register/memory read), `tools/ci_errors.py`
 (group CI compiler errors), `tools/run_qemu_visible.ps1` (visible console).
 
+First boot on the clock: **2026-12-23**. `fastboot boot` of the MT8167 kernel
+reaches `init: all done, idling`. Two problems appeared only there: console text
+with alpha 0 (invisible on this display) and a test program built without
+`-ffixed-x18`. See HANDOFF.md section 11.

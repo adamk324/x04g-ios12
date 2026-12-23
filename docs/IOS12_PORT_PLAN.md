@@ -1,7 +1,7 @@
 # iOS 12 on X04G / MT8167 — porting plan
 
-Status: 2026-12-21, initial bring-up. Nothing has been booted on the clock from
-this project yet.
+Status: 2026-12-23. The kernel boots on the clock to a test program on a RAM
+disk; see HANDOFF.md section 11. No iOS files have been run.
 
 ## 1. Objective
 
@@ -166,13 +166,13 @@ Real-device data to confirm before use:
 
 | Item | Documented value | Source |
 |---|---|---|
-| Framebuffer base | `0x7f1c0000` | `mt8167-xiaomi-x04g.dts` chosen/simple-framebuffer |
+| Framebuffer base | `0x7f2c0000`, 7 MiB | measured on the clock: LK's `atag,videolfb` (the DTS says `0x7f1c0000`, which is wrong) |
 | Size | 800x480x4 (stride 480x4) | same DTS (`width=480`, `height=800`, `a8r8g8b8`) |
 | Orientation | panel mounted rotated 270 deg | same DTS (`rotation = <270>`) |
 | LK console state | 480x800 a8r8g8b8, panel left initialized by LK | X04G_LINUX BOOT_ARCHITECTURE |
 | Reserved LK/framebuffer RAM | `0x7f000000` + 16 MiB | X04G_LINUX DT patch / stock iomem |
 
-The DTS values are documentation, not a measurement of the stock LK: they
+The other DTS values are documentation, not a measurement of the stock LK: they
 must be verified against the full backup and the stock LK before the clock
 bootloader writes to them.
 
