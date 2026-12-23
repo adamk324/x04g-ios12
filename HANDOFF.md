@@ -240,7 +240,7 @@ Three things matter on the clock that QEMU does not show:
   put its "USB Transferring" text on top of ours. The shim erases LK's two.
   Turning those layers off in `OVL_SRC_CON` instead garbled the panel.
 - The display's registers need 32-bit reads: with 16-bit ones the shim erased
-  nothing. `tools/mk_x04g_regs.sh` builds an image that prints them on the panel.
+  nothing. `tools/mk_x04g_test.sh x04g_regs` builds an image that prints them.
 
 LK's limits, from its disassembly: it runs at `0x56000000`, unpacks at most
 200 MB, and puts its device tree at `0x54000000`.
@@ -327,7 +327,12 @@ shim that only paints the panel green, to test the shim without a kernel.
 | `tools/mk_hfs_image.sh`, `tools/set_init.py` | make HFS+ test volumes on a Mac (CI publishes them as `hfs-test*.img`), then put our program into one |
 | `tools/mk_x04g_boot.py`, `tools/stub/stub_x04g.S` | the clock's RAM-boot image and its shim (section 6.7) |
 | `tools/xnu_trace.py`, `tools/stub/trace.c` | draw early boot progress and exceptions on the panel (section 6.8) |
-| `tools/mk_x04g_regs.sh`, `tools/stub/x04g_regs.c` | print the display's registers on the panel (section 6.7) |
+| `tools/mk_x04g_test.sh`, `tools/stub/x04g_panel.h` | build small test programs that run on the clock in place of XNU |
+| `tools/stub/x04g_regs.c` | print the display's registers on the panel (section 6.7) |
+| `tools/stub/emmc_ro.h`, `tools/stub/x04g_msdc.h` | read-only eMMC access: can only send commands 7, 10, 13 and 17 (read one block) |
+| `tools/stub/x04g_emmc.c` | print the eMMC chip's ID |
+| `tools/stub/x04g_gpt.c`, `tools/stub/gpt_check.h` | print checksums of the eMMC's partition table |
+| `tools/tests/emmc_test.c`, `tools/tests/emmc_mock.h` | test those on the PC against a pretend chip; given a full backup, prints what the clock should show |
 | `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 
@@ -484,6 +489,18 @@ harness: no drivers for devices the clock does not have.
 3. Write a driver for the clock's eMMC (MSDC0, `0x11120000`), read-only at
    first. The pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM, so
    iOS files need it. It can only be tested on the clock.
+   Steps, all without any write or erase command: read the chip's ID (**done
+   2026-12-23**), read the partition table (**done 2026-12-23**), compare more
+   blocks with the backup, then a disk driver in XNU.
+
+   What the clock showed: LK leaves the controller running (eMMC mode, clock
+   stable) and the chip selected and ready, at address 1. Commands and single
+   block reads work by polling, with data through `MSDC_RXDATA` (PIO), and
+   without interrupts, DMA, clock setup or tuning. Blocks 0 to 33 and the last
+   one, `0x747fff`, match the backup's checksums with no block read twice.
+   Longer and faster reads are untested.
+
+   The ID holds the chip's serial number: do not put it in this public repo.
 4. Add a real clock (RTC in the MT6392 PMIC). Patch 0022 announces `IORTC`
    without a driver, so the calendar starts at zero.
 5. SMP: an `IOCPU` driver, `ml_processor_register()` and a way to release the
