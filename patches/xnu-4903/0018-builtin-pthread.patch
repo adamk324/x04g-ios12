@@ -1,0 +1,434 @@
+diff --git a/bsd/conf/files b/bsd/conf/files
+index 65e1393..9dbafb7 100644
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -384,6 +384,9 @@ bsd/security/audit/audit_worker.c		optional config_audit
+ bsd/pthread/pthread_shims.c		standard
+ bsd/pthread/pthread_priority.c		standard
+ bsd/pthread/pthread_workqueue.c		standard
++bsd/pthread/kext/pthread_kext_init.c	standard
++bsd/pthread/kext/pthread_support.c	standard
++bsd/pthread/kext/pthread_synch.c	standard
+ 
+ bsd/kern/bsd_init.c			standard
+ ./init_sysent.c				standard
+diff --git a/bsd/pthread/kext/kern_internal.h b/bsd/pthread/kext/kern_internal.h
+index bb29cdc..b2c64e3 100644
+--- a/bsd/pthread/kext/kern_internal.h
++++ b/bsd/pthread/kext/kern_internal.h
+@@ -49,11 +49,9 @@ struct ksyn_waitq_element;
+ #endif
+ #endif // KERNEL
+ 
+-#include "kern/synch_internal.h"
+-#include "kern/workqueue_internal.h"
+-#include "kern/kern_trace.h"
+-#include "pthread/qos.h"
+-#include "private/qos_private.h"
++#include "synch_internal.h"
++#include "workqueue_internal.h"
++#include "kern_trace.h"
+ 
+ /* pthread userspace SPI feature checking, these constants are returned from bsdthread_register,
+  * as a bitmask, to inform userspace of the supported feature set. Old releases of OS X return
+@@ -151,7 +149,6 @@ int _bsdthread_create(struct proc *p, user_addr_t user_func, user_addr_t user_fu
+ int _bsdthread_register(struct proc *p, user_addr_t threadstart, user_addr_t wqthread, int pthsize, user_addr_t dummy_value, user_addr_t targetconc_ptr, uint64_t dispatchqueue_offset, int32_t *retval);
+ int _bsdthread_terminate(struct proc *p, user_addr_t stackaddr, size_t size, uint32_t kthport, uint32_t sem, int32_t *retval);
+ int _bsdthread_ctl_set_qos(struct proc *p, user_addr_t cmd, mach_port_name_t kport, user_addr_t tsd_priority_addr, user_addr_t arg3, int *retval);
+-int _bsdthread_ctl_set_self(struct proc *p, user_addr_t cmd, pthread_priority_t priority, mach_port_name_t voucher, _pthread_set_flags_t flags, int *retval);
+ int _bsdthread_ctl_qos_override_start(struct proc *p, user_addr_t cmd, mach_port_name_t kport, pthread_priority_t priority, user_addr_t resource, int *retval);
+ int _bsdthread_ctl_qos_override_end(struct proc *p, user_addr_t cmd, mach_port_name_t kport, user_addr_t resource, user_addr_t arg3, int *retval);
+ int _bsdthread_ctl_qos_override_dispatch(struct proc __unused *p, user_addr_t __unused cmd, mach_port_name_t kport, pthread_priority_t priority, user_addr_t arg3, int __unused *retval);
+diff --git a/bsd/pthread/kext/kern_trace.h b/bsd/pthread/kext/kern_trace.h
+index 2e59edc..62e80a7 100644
+--- a/bsd/pthread/kext/kern_trace.h
++++ b/bsd/pthread/kext/kern_trace.h
+@@ -60,7 +60,7 @@ static __unused void*
+ VM_UNSLIDE(void* ptr)
+ {
+     vm_offset_t unslid_ptr;
+-    vm_kernel_unslide_or_perm_external(ptr, &unslid_ptr);
++    vm_kernel_unslide_or_perm_external((vm_offset_t)ptr, &unslid_ptr);
+     return (void*)unslid_ptr;
+ }
+ 
+diff --git a/bsd/pthread/kext/pthread_kext_init.c b/bsd/pthread/kext/pthread_kext_init.c
+index 3321483..b5a6550 100644
+--- a/bsd/pthread/kext/pthread_kext_init.c
++++ b/bsd/pthread/kext/pthread_kext_init.c
+@@ -1,3 +1,18 @@
++/*
++ * Built into the kernel, but written as a kext: give it the exported view of
++ * the kernel headers. The private view also pulls in headers whose include
++ * guards clash with this directory's kern_internal.h and workqueue_internal.h.
++ * These headers come first: their exported view needs TargetConditionals.h,
++ * which a -nostdinc kernel build does not have.
++ */
++#include <kern/debug.h>
++#include <mach/resource_monitors.h>
++#include <net/kpi_interface.h>
++#include <sys/process_policy.h>
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++#define __PTHREAD_EXPOSE_INTERNALS__ 1
++
+ //
+ //  pthread.c
+ //  pthread
+@@ -10,10 +25,7 @@
+ #include <kern/debug.h>
+ #include "kern_internal.h"
+ 
+-kern_return_t pthread_start(kmod_info_t * ki, void *d);
+-kern_return_t pthread_stop(kmod_info_t *ki, void *d);
+-
+-pthread_callbacks_t pthread_kern;
++void pthread_builtin_register(void);
+ 
+ const struct pthread_functions_s pthread_internal_functions = {
+ 	.pthread_init = _pthread_init,
+@@ -46,20 +58,15 @@ const struct pthread_functions_s pthread_internal_functions = {
+ 	.workq_markfree_threadstack = workq_markfree_threadstack,
+ };
+ 
+-kern_return_t pthread_start(__unused kmod_info_t * ki, __unused void *d)
+-{
+-	pthread_kext_register((pthread_functions_t)&pthread_internal_functions, &pthread_kern);
+-	return KERN_SUCCESS;
+-}
+-
+-kern_return_t pthread_stop(__unused kmod_info_t *ki, __unused void *d)
++/*
++ * This port has no pthread.kext to load, so the same code is linked into the
++ * kernel. pthread_init() calls this instead of the kext's start routine.
++ */
++void
++pthread_builtin_register(void)
+ {
+-	return KERN_FAILURE;
+-}
++	pthread_callbacks_t callbacks;
+ 
+-struct uthread*
+-current_uthread(void)
+-{
+-	thread_t th = current_thread();
+-	return pthread_kern->get_bsdthread_info(th);
++	/* The kernel already defines pthread_kern as this same table. */
++	pthread_kext_register((pthread_functions_t)&pthread_internal_functions, &callbacks);
+ }
+diff --git a/bsd/pthread/kext/pthread_support.c b/bsd/pthread/kext/pthread_support.c
+index e424cce..ee03d33 100644
+--- a/bsd/pthread/kext/pthread_support.c
++++ b/bsd/pthread/kext/pthread_support.c
+@@ -1,3 +1,18 @@
++/*
++ * Built into the kernel, but written as a kext: give it the exported view of
++ * the kernel headers. The private view also pulls in headers whose include
++ * guards clash with this directory's kern_internal.h and workqueue_internal.h.
++ * These headers come first: their exported view needs TargetConditionals.h,
++ * which a -nostdinc kernel build does not have.
++ */
++#include <kern/debug.h>
++#include <mach/resource_monitors.h>
++#include <net/kpi_interface.h>
++#include <sys/process_policy.h>
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++#define __PTHREAD_EXPOSE_INTERNALS__ 1
++
+ /*
+  * Copyright (c) 2000-2017 Apple Inc. All rights reserved.
+  *
+@@ -49,9 +64,6 @@
+ #include <sys/cdefs.h>
+ #include <os/log.h>
+ 
+-// <rdar://problem/26158937> panic() should be marked noreturn
+-extern void panic(const char *string, ...) __printflike(1,2) __dead2;
+-
+ #include <sys/param.h>
+ #include <sys/queue.h>
+ #include <sys/resourcevar.h>
+@@ -107,6 +119,22 @@ extern void panic(const char *string, ...) __printflike(1,2) __dead2;
+ 
+ #include "kern_internal.h"
+ 
++/*
++ * Kexts get these functions as vm_fault, mach_vm_map and mach_vm_allocate,
++ * through export aliases (config/*.exports). Inside the kernel those names are
++ * missing or, for vm_fault, take different arguments, so use the real ones.
++ */
++extern kern_return_t vm_fault_external(vm_map_t map, vm_map_offset_t vaddr,
++		vm_prot_t fault_type, boolean_t change_wiring, int interruptible,
++		pmap_t caller_pmap, vm_map_offset_t caller_pmap_addr);
++extern kern_return_t mach_vm_allocate_external(vm_map_t map,
++		mach_vm_offset_t *addr, mach_vm_size_t size, int flags);
++extern kern_return_t mach_vm_map_external(vm_map_t target_map,
++		mach_vm_offset_t *address, mach_vm_size_t initial_size,
++		mach_vm_offset_t mask, int flags, ipc_port_t port,
++		vm_object_offset_t offset, boolean_t copy, vm_prot_t cur_protection,
++		vm_prot_t max_protection, vm_inherit_t inheritance);
++
+ #ifndef WQ_SETUP_EXIT_THREAD
+ #define WQ_SETUP_EXIT_THREAD    8
+ #endif
+@@ -325,6 +353,40 @@ _bsdthread_create(struct proc *p,
+ 			.esp = (int)((vm_offset_t)(user_stack - C_32_STK_ALIGN))
+ 		};
+ 
++		(void)pthread_kern->thread_set_wq_state32(th, (thread_state_t)&state);
++	}
++#elif defined(__arm__) || defined(__arm64__)
++	if (proc_is64bit_data(p)) {
++#ifdef __arm64__
++		arm_thread_state64_t state = {
++			.pc   = (uint64_t)pthread_kern->proc_get_threadstart(p),
++			.x[0] = (uint64_t)user_pthread,
++			.x[1] = (uint64_t)th_thport,
++			.x[2] = (uint64_t)user_func,    /* golang wants this */
++			.x[3] = (uint64_t)user_funcarg, /* golang wants this */
++			.x[4] = (uint64_t)user_stack,   /* golang wants this */
++			.x[5] = (uint64_t)flags,
++
++			.sp   = (uint64_t)user_stack,
++		};
++
++		(void)pthread_kern->thread_set_wq_state64(th, (thread_state_t)&state);
++#else
++		panic("Shouldn't have a 64-bit thread on a 32-bit kernel...");
++#endif // defined(__arm64__)
++	} else {
++		arm_thread_state_t state = {
++			.pc   = (uint32_t)pthread_kern->proc_get_threadstart(p),
++			.r[0] = (uint32_t)user_pthread,
++			.r[1] = (uint32_t)th_thport,
++			.r[2] = (uint32_t)user_func,    /* golang wants this */
++			.r[3] = (uint32_t)user_funcarg, /* golang wants this */
++			.r[4] = (uint32_t)user_stack,   /* golang wants this */
++			.r[5] = (uint32_t)flags,
++
++			.sp   = (uint32_t)user_stack,
++		};
++
+ 		(void)pthread_kern->thread_set_wq_state32(th, (thread_state_t)&state);
+ 	}
+ #else
+@@ -624,12 +686,12 @@ workq_create_threadstack(proc_t p, vm_map_t vmap, mach_vm_offset_t *out_addr)
+ 	kern_return_t kret;
+ 
+ 	th_allocsize = workq_thread_allocsize(p, vmap, &guardsize);
+-	kret = mach_vm_map(vmap, &stackaddr, th_allocsize, page_size - 1,
++	kret = mach_vm_map_external(vmap, &stackaddr, th_allocsize, page_size - 1,
+ 			VM_MAKE_TAG(VM_MEMORY_STACK) | VM_FLAGS_ANYWHERE, NULL, 0, FALSE,
+ 			VM_PROT_DEFAULT, VM_PROT_ALL, VM_INHERIT_DEFAULT);
+ 
+ 	if (kret != KERN_SUCCESS) {
+-		kret = mach_vm_allocate(vmap, &stackaddr, th_allocsize,
++		kret = mach_vm_allocate_external(vmap, &stackaddr, th_allocsize,
+ 				VM_MAKE_TAG(VM_MEMORY_STACK) | VM_FLAGS_ANYWHERE);
+ 	}
+ 
+@@ -734,7 +796,7 @@ workq_set_register_state(proc_t p, thread_t th,
+ 
+ 		int error = pthread_kern->thread_set_wq_state32(th, (thread_state_t)&state);
+ 		if (error != KERN_SUCCESS) {
+-			panic(__func__ ": thread_set_wq_state failed: %d", error);
++			panic("%s: thread_set_wq_state failed: %d", __func__, error);
+ 		}
+ 	} else {
+ 		x86_thread_state64_t state64 = {
+@@ -752,8 +814,49 @@ workq_set_register_state(proc_t p, thread_t th,
+ 
+ 		int error = pthread_kern->thread_set_wq_state64(th, (thread_state_t)&state64);
+ 		if (error != KERN_SUCCESS) {
+-			panic(__func__ ": thread_set_wq_state failed: %d", error);
++			panic("%s: thread_set_wq_state failed: %d", __func__, error);
++		}
++	}
++#elif defined(__arm__) || defined(__arm64__)
++	if (!proc_is64bit_data(p)) {
++		arm_thread_state_t state = {
++			.pc = (int)wqstart_fnptr,
++			.r[0] = (unsigned int)addrs->self,
++			.r[1] = (unsigned int)kport,
++			.r[2] = (unsigned int)addrs->stack_bottom,
++			.r[3] = (unsigned int)kevent_list,
++			// will be pushed onto the stack as arg4/5
++			.r[4] = (unsigned int)upcall_flags,
++			.r[5] = (unsigned int)kevent_count,
++
++			.sp = (int)(addrs->stack_top)
++		};
++
++		int error = pthread_kern->thread_set_wq_state32(th, (thread_state_t)&state);
++		if (error != KERN_SUCCESS) {
++			panic("%s: thread_set_wq_state failed: %d", __func__, error);
++		}
++	} else {
++#if defined(__arm64__)
++		arm_thread_state64_t state = {
++			.pc = (uint64_t)wqstart_fnptr,
++			.x[0] = (uint64_t)addrs->self,
++			.x[1] = (uint64_t)kport,
++			.x[2] = (uint64_t)addrs->stack_bottom,
++			.x[3] = (uint64_t)kevent_list,
++			.x[4] = (uint64_t)upcall_flags,
++			.x[5] = (uint64_t)kevent_count,
++
++			.sp = (uint64_t)((vm_offset_t)addrs->stack_top),
++		};
++
++		int error = pthread_kern->thread_set_wq_state64(th, (thread_state_t)&state);
++		if (error != KERN_SUCCESS) {
++			panic("%s: thread_set_wq_state failed: %d", __func__, error);
+ 		}
++#else /* defined(__arm64__) */
++		panic("Shouldn't have a 64-bit thread on a 32-bit kernel...");
++#endif /* defined(__arm64__) */
+ 	}
+ #else
+ #error setup_wqthread  not defined for this architecture
+@@ -800,7 +903,7 @@ workq_kevent(proc_t p, struct workq_thread_addrs *th_addrs, int upcall_flags,
+ 
+ 	// squash any errors into just empty output
+ 	if (ret != 0 || kevent_count == -1) {
+-		*kevent_list_out = NULL;
++		*kevent_list_out = USER_ADDR_NULL;
+ 		*kevent_count_out = 0;
+ 		return ret;
+ 	}
+@@ -847,7 +950,7 @@ workq_setup_thread(proc_t p, thread_t th, vm_map_t map, user_addr_t stackaddr,
+ {
+ 	struct workq_thread_addrs th_addrs;
+ 	bool first_use = (setup_flags & WQ_SETUP_FIRST_USE);
+-	user_addr_t kevent_list = NULL;
++	user_addr_t kevent_list = USER_ADDR_NULL;
+ 	int kevent_count = 0;
+ 
+ 	workq_thread_get_addrs(map, stackaddr, &th_addrs);
+@@ -871,16 +974,16 @@ workq_setup_thread(proc_t p, thread_t th, vm_map_t map, user_addr_t stackaddr,
+ 		vm_map_offset_t th_page = vm_map_trunc_page_mask(th_addrs.self, mask);
+ 		vm_map_offset_t stk_page = vm_map_trunc_page_mask(th_addrs.stack_top - 1, mask);
+ 		if (th_page != stk_page) {
+-			vm_fault(map, stk_page, VM_PROT_READ | VM_PROT_WRITE, FALSE, THREAD_UNINT, NULL, 0);
++			vm_fault_external(map, stk_page, VM_PROT_READ | VM_PROT_WRITE, FALSE, THREAD_UNINT, NULL, 0);
+ 		}
+-		vm_fault(map, th_page, VM_PROT_READ | VM_PROT_WRITE, FALSE, THREAD_UNINT, NULL, 0);
++		vm_fault_external(map, th_page, VM_PROT_READ | VM_PROT_WRITE, FALSE, THREAD_UNINT, NULL, 0);
+ 	}
+ 
+ 	if (setup_flags & WQ_SETUP_EXIT_THREAD) {
+ 		kevent_count = WORKQ_EXIT_THREAD_NKEVENT;
+ 	} else if (upcall_flags & WQ_FLAG_THREAD_KEVENT) {
+ 		unsigned int flags = KEVENT_FLAG_STACK_DATA | KEVENT_FLAG_IMMEDIATE;
+-		workq_kevent(p, &th_addrs, upcall_flags, NULL, 0, flags,
++		workq_kevent(p, &th_addrs, upcall_flags, USER_ADDR_NULL, 0, flags,
+ 				&kevent_list, &kevent_count);
+ 	}
+ 
+@@ -901,7 +1004,7 @@ workq_handle_stack_events(proc_t p, thread_t th, vm_map_t map,
+ 		user_addr_t events, int nevents, int upcall_flags)
+ {
+ 	struct workq_thread_addrs th_addrs;
+-	user_addr_t kevent_list = NULL;
++	user_addr_t kevent_list = USER_ADDR_NULL;
+ 	int kevent_count = 0, error;
+ 	__assert_only kern_return_t kr;
+ 
+diff --git a/bsd/pthread/kext/pthread_synch.c b/bsd/pthread/kext/pthread_synch.c
+index 7dabe41..740196c 100644
+--- a/bsd/pthread/kext/pthread_synch.c
++++ b/bsd/pthread/kext/pthread_synch.c
+@@ -1,3 +1,18 @@
++/*
++ * Built into the kernel, but written as a kext: give it the exported view of
++ * the kernel headers. The private view also pulls in headers whose include
++ * guards clash with this directory's kern_internal.h and workqueue_internal.h.
++ * These headers come first: their exported view needs TargetConditionals.h,
++ * which a -nostdinc kernel build does not have.
++ */
++#include <kern/debug.h>
++#include <mach/resource_monitors.h>
++#include <net/kpi_interface.h>
++#include <sys/process_policy.h>
++#undef BSD_KERNEL_PRIVATE
++#undef XNU_KERNEL_PRIVATE
++#define __PTHREAD_EXPOSE_INTERNALS__ 1
++
+ /*
+  * Copyright (c) 2000-2012 Apple Inc. All rights reserved.
+  *
+@@ -560,7 +575,7 @@ redrive:
+ 			// we have no way of knowing who it is. When it arrives, the lock
+ 			// path will update the turnstile owner and return it to userspace.
+ 			old_owner = _kwq_clear_owner(kwq);
+-			pthread_kern->psynch_wait_update_owner(kwq, THREAD_NULL,
++			pthread_kern->psynch_wait_update_owner((uintptr_t)kwq, THREAD_NULL,
+ 					&kwq->kw_turnstile);
+ 			PTHREAD_TRACE(psynch_mutex_kwqprepost, kwq->kw_addr,
+ 					kwq->kw_prepost.lseq, count, 0);
+@@ -624,7 +639,7 @@ redrive:
+ 						0);
+ 			}
+ 			old_owner = _kwq_clear_owner(kwq);
+-			pthread_kern->psynch_wait_update_owner(kwq, THREAD_NULL,
++			pthread_kern->psynch_wait_update_owner((uintptr_t)kwq, THREAD_NULL,
+ 					&kwq->kw_turnstile);
+ 		}
+ 	}
+@@ -683,7 +698,7 @@ again:
+ 
+ 	if (_kwq_handle_interrupted_wakeup(kwq, KWQ_INTR_WRITE, lseq, retval)) {
+ 		old_owner = _kwq_set_owner(kwq, current_thread(), 0);
+-		pthread_kern->psynch_wait_update_owner(kwq, kwq->kw_owner,
++		pthread_kern->psynch_wait_update_owner((uintptr_t)kwq, kwq->kw_owner,
+ 				&kwq->kw_turnstile);
+ 		ksyn_wqunlock(kwq);
+ 		_kwq_cleanup_old_owner(&old_owner);
+@@ -721,7 +736,7 @@ again:
+ 				kwq->kw_prepost.lseq, kwq->kw_prepost.count, 1);
+ 
+ 		old_owner = _kwq_set_owner(kwq, current_thread(), 0);
+-		pthread_kern->psynch_wait_update_owner(kwq, kwq->kw_owner,
++		pthread_kern->psynch_wait_update_owner((uintptr_t)kwq, kwq->kw_owner,
+ 				&kwq->kw_turnstile);
+ 		
+ 		ksyn_wqunlock(kwq);
+@@ -804,7 +819,7 @@ psynch_mtxcontinue(void *parameter, wait_result_t result)
+ 		}
+ 	}
+ 
+-	pthread_kern->psynch_wait_complete(kwq, &kwq->kw_turnstile);
++	pthread_kern->psynch_wait_complete((uintptr_t)kwq, &kwq->kw_turnstile);
+ 
+ 	ksyn_wqunlock(kwq);
+ 	pthread_kern->psynch_wait_cleanup();
+@@ -1979,7 +1994,7 @@ ksyn_signal(ksyn_wait_queue_t kwq, kwq_queue_type_t kqi,
+ 		tstore = &kwq->kw_turnstile;
+ 	}
+ 
+-	ret = pthread_kern->psynch_wait_wakeup(kwq, kwe, tstore);
++	ret = pthread_kern->psynch_wait_wakeup((uintptr_t)kwq, kwe, tstore);
+ 
+ 	if (ret != KERN_SUCCESS && ret != KERN_NOT_WAITING) {
+ 		panic("ksyn_signal: panic waking up thread %x\n", ret);
+diff --git a/bsd/pthread/pthread_shims.c b/bsd/pthread/pthread_shims.c
+index b23487e..09afb73 100644
+--- a/bsd/pthread/pthread_shims.c
++++ b/bsd/pthread/pthread_shims.c
+@@ -306,9 +306,14 @@ psynch_wait_wakeup(uintptr_t kwq, struct ksyn_waitq_element *kwe,
+ 
+ /* kernel (core) to kext shims */
+ 
++extern void pthread_builtin_register(void);
++
+ void
+ pthread_init(void)
+ {
++	if (!pthread_functions) {
++		pthread_builtin_register();
++	}
+ 	if (!pthread_functions) {
+ 		panic("pthread kernel extension not loaded (function table is NULL).");
+ 	}
