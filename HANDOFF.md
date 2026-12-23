@@ -50,7 +50,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       20 patches applied to XNU 4903 in order
+patches/xnu-4903/                       21 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -120,6 +120,14 @@ This parses the Mach-O, places it at phys 0x10000000, builds the ADT and the
 XNU 4903 `boot_args`, and writes `out/qemu/ram.bin`, `out/qemu/stub.bin` and
 `out/qemu/run.txt`.
 
+To boot into the test program instead of waiting for a disk, add a RAM disk
+(the kernel needs patch 0021):
+
+```
+python tools/mk_init.py --out out/init.macho
+python tools/xnu4903_image.py ... --ramdisk out/init.macho --cmdline "... rd=md0"
+```
+
 ### 6.3 Run
 
 The generated command (QEMU 11.2 on Windows):
@@ -183,6 +191,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0018 builtin-pthread | `bsd/pthread/kext/`, `bsd/pthread/pthread_shims.c`, `bsd/conf/files` | build that code into the kernel and register it from `pthread_init()` |
 | 0019 import-bearssl | `libkern/crypto/bearssl/` (new) | unmodified files from BearSSL (MIT), commit `7bea48e5` |
 | 0020 bearssl-crypto-functions | `libkern/crypto/bearssl_crypto.c` (new), `libkern/conf/files`, `bsd/kern/bsd_init.c` | fill `g_crypto_funcs`, which Apple's `corecrypto.kext` normally does; registered from `bsd_early_init()` |
+| 0021 enable-mockfs | `config/MASTER.arm64.bcm2837` | no arm64 config builds mockfs, XNU's minimal root filesystem that serves a RAM disk as `/sbin/launchd` |
 
 ## 8. Project files changed and why
 
@@ -210,6 +219,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | `tools/prune_ios12.sh` | copy the iOS root into a sparse HFS+ image, excluding languages/fonts/assets/apps; measure |
 | `tools/qemu_pieboot.sh` | build pieboot, adapt `boot_args` to 256 bytes, bundle the kernel, run QEMU (not working yet) |
 | `tools/stub/stub.S`, `stub.bin` | AArch64 loader stub: PL011 marker, EL3→EL2→EL1 drop, jump to XNU; last 16 bytes are patched with `boot_args`/entry |
+| `tools/init/init.c`, `tools/mk_init.py` | first user program and the static Mach-O builder for it (clang and lld only) |
 | `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 
@@ -217,7 +227,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 20 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 21 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
 | BearSSL (`bearssl.org`) | MIT | AES, DES, GHASH, ChaCha20, MD5, SHA-512 and RSA code (patch 0019, licence included) |
@@ -291,16 +301,19 @@ No panic. Serial ends at `bsd_autoconf: calling kminit`. The boot thread
 bsd_init -> IOFindBSDRoot -> IOService::waitForMatchingService
 ```
 
-Expected: nothing in this port publishes a disk.
+Expected: nothing in this port publishes a disk. With a RAM disk and `rd=md0`
+the kernel creates `md0` and selects it as root, then fails with `cannot mount
+root, errno = 19` because it has no filesystem for it. Patch 0021 adds mockfs.
 
 ## 12. Next step
 
-1. Give the kernel a root filesystem. Investigate a RAM disk first: it needs
-   no storage driver, only an ADT entry from `tools/xnu4903_image.py`. Check
-   which filesystem this kernel can mount; HFS+ and APFS are separate projects,
-   not part of XNU.
+1. Build patch 0021 in CI and boot `tools/init/init.c` from a RAM disk. It
+   prints to the console, reads its process ID, sleeps, and starts a second
+   thread through the pthread code of patch 0018. mockfs cannot hold iOS: that
+   needs HFS+ or APFS, which are not part of XNU.
 2. Add an RTC resource. `IOKitInitializeTime()` waits 30 s for `IORTC` on
-   every boot (confirmed with `tools/qemu_threads.py`).
+   every boot (confirmed with `tools/qemu_threads.py`). `IOFindBSDRoot()` then
+   waits another 30 s for `IOBSD` and prints `!BSD`; not diagnosed yet.
    Known crypto limits:
    - AES-ECB/CTR, DES-CBC, RC4, Blowfish, CAST and XTS padding are NULL; no
      kernel source uses them.
@@ -327,7 +340,8 @@ Expected: nothing in this port publishes a disk.
   0019 and 0020.
 - The workflow applies all 20 patches on GitHub. The failure path was only
   tested by running the script locally.
-- All 20 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- That a RAM disk from the image builder becomes the root device `md0`.
+- All 21 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - The crypto code of patch 0020 matches OpenSSL on thousands of random inputs
   per algorithm and exact arithmetic on Poly1305 edge cases, as an x86-64
