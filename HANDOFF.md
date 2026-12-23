@@ -25,7 +25,7 @@ project directory for the feasibility analysis.
 | Item | State | Evidence |
 |---|---|---|
 | XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
-| Kernel boots in QEMU raspi3b | **Partially** | Boots to user space in about 10 s: mounts mockfs from a RAM disk and runs our test program as process 1 (section 11) |
+| Kernel boots in QEMU raspi3b | **Partially** | Boots to user space in about 10 s: mounts an HFS+ root from a RAM disk and runs our test program as process 1 (section 11) |
 | PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
 | Platform expert | **Starts** | `X04GPlatformExpert: started` |
 | iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
@@ -38,8 +38,8 @@ project directory for the feasibility analysis.
 
 - XNU boots only to our own test program, not to iOS userland. The hang after the platform expert is
   fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018)
-  and the missing crypto (0019, 0020). There is no storage driver and no
-  filesystem that can hold iOS.
+  and the missing crypto (0019, 0020). HFS+ works from
+  a RAM disk, but there is no storage driver, so iOS files are out of reach.
 - No MT8167 machine config exists yet in XNU (only BCM2837).
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run, only `tools/init/init.c`.
@@ -121,7 +121,8 @@ XNU 4903 `boot_args`, and writes `out/qemu/ram.bin`, `out/qemu/stub.bin` and
 `out/qemu/run.txt`.
 
 To boot into the test program instead of waiting for a disk, add a RAM disk
-(the kernel needs patches 0021 to 0024):
+(the kernel needs patches 0021 to 0027). A Mach-O file as the disk uses mockfs;
+an HFS+ volume is mounted as such:
 
 ```
 python tools/mk_init.py --out out/init.macho
@@ -255,7 +256,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | Direct EL3→EL1 `eret` | `Illegal exception return at EL3`; EL3→EL2→EL1 works |
 | XNU 4570 / iOS 11.4.1 build | Public makefiles support only X86_64/X86_64H; no ARM64 build path |
 | `macos-14` runner label | Job cancelled instantly (label unavailable) |
-| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue. `macos-15` works but once queued over 14 min; `macos-26` (Xcode 26.6) works too, but both sometimes queue for over 10 min. Queue the same commit on both and cancel the slower one |
+| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue. `macos-15` works but once queued over 14 min; `macos-26` (Xcode 26.6) works too, but both sometimes queue for over 10 min. `macos-26-intel` also builds the kernel (about 4 min) and has its own queue. Queue the same commit on several and cancel the slower ones |
 | Actions artifact upload | Account storage quota exhausted; release assets used instead |
 | `timebase_validation=0` | Did not remove the current spin |
 | Many assym extractor variants | Fixed by patch 0003 + 0006 (numeric `.quad`) |
@@ -320,22 +321,32 @@ init: all done, idling
 `launchd.development: errno 2` before that is normal: development kernels try
 that name first.
 
+### Solved: HFS+ root
+
+Patches 0025 to 0027 worked in their first build (CI run `51409851554`). Both
+test volumes, plain and journaled, were made by Apple's `hdiutil`. On each,
+all 16 checks in `tools/init/init.c` pass: small, 1 MiB and nested files, a
+symbolic link, 300 files in one directory, then a read-write remount and
+creating, writing, syncing, reading back and deleting. Four boots each.
+mockfs still boots.
+
 ### Current
 
 No known crash or hang. The kernel has nothing more to run.
 
 ## 12. Next step
 
-1. Build patches 0025 to 0027 in CI and boot from HFS+ (not done yet):
+1. Write a storage driver, so the root can be larger than a RAM disk. The
+   pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM. QEMU's raspi3b
+   has an SD card; the clock needs MSDC eMMC, which is a different controller.
+   To make a test root meanwhile:
 
    ```
    gh release download xnu-4903-builds -D out --clobber -p "hfs-test*.img"
    python tools/set_init.py --image out/hfs-test.img --init out/init.macho --out out/hfs-root.img
    ```
 
-   then pass `out/hfs-root.img` as `--ramdisk`. `tools/init/init.c` tests
-   reading, then remounts read-write and tests writing. The pruned iOS root is
-   3.3 GiB, too big for a RAM disk, so iOS files also need a storage driver.
+   then pass `out/hfs-root.img` as `--ramdisk`.
 2. Add a real clock. Patch 0022 announces `IORTC` without a driver, so the
    calendar starts at zero.
    Known crypto limits:
@@ -362,8 +373,9 @@ No known crash or hang. The kernel has nothing more to run.
 - The hang's cause, and that a CI-built kernel with patch 0016 boots past it.
 - That `pthread_init` passes with patches 0017 and 0018, and `tcp_init` with
   0019 and 0020.
-- The workflow applies all 24 patches on GitHub. The failure path was only
+- The workflow applies all 27 patches on GitHub. The failure path was only
   tested by running the script locally.
+- That HFS+ roots, plain and journaled, can be read and written (section 11).
 - That the kernel boots to `tools/init/init.c` from a RAM disk without a
   debugger: console output, system calls, timed sleeps and a second thread.
 - All 27 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
@@ -377,8 +389,9 @@ No known crash or hang. The kernel has nothing more to run.
 
 **Assumed, not yet verified:**
 
-- That the HFS+ code (0025 to 0027) links and works. It compiles locally and
-  every symbol it needs exists, but it is a year older than this XNU.
+- HFS+ beyond those checks: journal replay after a crash, volumes over 16 MiB,
+  fragmented or compressed files, extended attributes, several users at once.
+  No `fsck` has been run on a volume this kernel wrote to.
 - That every algorithm in patch 0020 is right on arm64. Boot only exercises
   some of them there; the full comparison ran as an x86-64 build.
 - Most of the pthread code (0017, 0018). Registering, creating and ending one
