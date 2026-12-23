@@ -1,0 +1,553 @@
+diff --git a/config/MASTER.arm64.mt8167 b/config/MASTER.arm64.mt8167
+new file mode 100644
+index 0000000..465b955
+--- /dev/null
++++ b/config/MASTER.arm64.mt8167
+@@ -0,0 +1,88 @@
++#
++# Mach Operating System
++# Copyright (c) 1986 Carnegie-Mellon University
++# Copyright 2001-2016 Apple Inc.
++#
++# All rights reserved.  The CMU software License Agreement
++# specifies the terms and conditions for use and redistribution.
++#  
++######################################################################
++#
++#  Master Apple configuration file (see the master machine independent
++#  configuration file for a description of the file format).
++#
++######################################################################
++#  
++#  Standard Apple OS Configurations:
++#  -------- ----- -- ---------------
++#
++#  KERNEL_BASE =    [ arm64 xsmall config_embedded config_requires_u32_munging config_zcache ]
++#  KERNEL_RELEASE = [ KERNEL_BASE ]
++#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug os_reason_debug pgtrace ]
++#  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_ltable_stats config_ltable_debug config_waitq_stats config_workloop_debug config_waitq_debug pgtrace ]
++#  BSD_BASE =       [ mach_bsd config_workqueue psynch config_proc_uuid_policy config_personas ]
++#  BSD_RELEASE =    [ BSD_BASE no_printf_str no_kprintf_str secure_kernel ]
++#  BSD_DEV =        [ BSD_BASE config_imageboot config_coredump pgo config_vnguard ]
++#  BSD_DEBUG =      [ BSD_BASE config_imageboot config_coredump pgo config_vnguard ]
++#  FILESYS_BASE =   [ devfs fifo fs_compression config_mnt_rootsnap config_protect config_fse routefs quota namedstreams ]
++#  FILESYS_RELEASE= [ FILESYS_BASE ]
++#  FILESYS_DEV =    [ FILESYS_BASE fdesc mockfs ]
++#  FILESYS_DEBUG =  [ FILESYS_BASE fdesc ]
++#  NFS =            [ nfsclient nfsserver ]
++#  NETWORKING =     [ inet tcpdrop_synfin bpfilter inet6 ipv6send if_bridge traffic_mgt dummynet ah_all_crypto packet_mangler if_fake ]
++#  VPN =            [ ipsec flow_divert necp content_filter ]
++#  PF =             [ pf ]
++#  MULTIPATH =      [ multipath mptcp ]
++#  IOKIT_BASE =     [ iokit iokitcpp no_kextd no_kernel_hid config_sleep ]
++#  IOKIT_RELEASE =  [ IOKIT_BASE ]
++#  IOKIT_DEV =      [ IOKIT_BASE iokitstats iotracking ]
++#  IOKIT_DEBUG =    [ IOKIT_BASE iokitstats iotracking]
++#  LIBKERN_BASE =   [ libkerncpp config_kec_fips zlib crypto_sha2 ]
++#  LIBKERN_RELEASE =[ LIBKERN_BASE ]
++#  LIBKERN_DEV =    [ LIBKERN_BASE iotracking ]
++#  LIBKERN_DEBUG =  [ LIBKERN_BASE iotracking ]
++#  PERF_DBG_BASE =  [ mach_kdp config_serial_kdp kperf kpc ]
++#  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace zleaks kdp_interactive_debugging alternate_debugger interrupt_masked_debug ]
++#  PERF_DBG_DEBUG = [ PERF_DBG_BASE config_dtrace zleaks kdp_interactive_debugging alternate_debugger interrupt_masked_debug ]
++#  MACH_BASE =      [ mach slidable config_ecc_logging vc_progress_white mdebug ipc_debug importance_inheritance config_atm config_coalitions config_iosched config_library_validation config_sysdiagnose config_telemetry config_mach_bridge_recv_time config_quiesce_counter ]
++#  MACH_RELEASE =   [ MACH_BASE config_skip_precise_user_kernel_time debugger_for_zone_info ]
++#  MACH_DEV =       [ MACH_BASE task_zone_info config_io_accounting importance_trace ]
++#  MACH_DEBUG =     [ MACH_BASE task_zone_info config_io_accounting importance_trace importance_debug ]
++#  SCHED_BASE =     [ config_sched_traditional config_sched_multiq config_sched_deferred_ast ]
++#  SCHED_RELEASE =  [ SCHED_BASE ]
++#  SCHED_DEV =      [ SCHED_BASE ]
++#  SCHED_DEBUG =    [ SCHED_BASE config_sched_grrr config_sched_proto ]
++#  VM_BASE =        [ vm_pressure_events jetsam freeze memorystatus config_code_decryption phantom_cache config_secluded_memory config_background_queue config_cs_validation_bitmap]
++#  VM_RELEASE =     [ VM_BASE ]
++#  VM_DEV =         [ VM_BASE dynamic_codesigning ]
++#  VM_DEBUG =       [ VM_BASE dynamic_codesigning ]
++#  SECURITY =       [ config_macf kernel_integrity ]
++#  RELEASE =        [ KERNEL_RELEASE BSD_RELEASE FILESYS_RELEASE SKYWALK_RELEASE NETWORKING PF MULTIPATH VPN IOKIT_RELEASE LIBKERN_RELEASE PERF_DBG_RELEASE MACH_RELEASE SCHED_RELEASE VM_RELEASE SECURITY ]
++#  DEVELOPMENT =    [ KERNEL_DEV     BSD_DEV     FILESYS_DEV NFS SKYWALK_DEV     NETWORKING PF MULTIPATH VPN IOKIT_DEV     LIBKERN_DEV     PERF_DBG_DEV     MACH_DEV     SCHED_DEV     VM_DEV     SECURITY ]
++#  DEBUG =          [ KERNEL_DEBUG   BSD_DEBUG   FILESYS_DEBUG   SKYWALK_DEBUG   NETWORKING PF MULTIPATH VPN IOKIT_DEBUG   LIBKERN_DEBUG   PERF_DBG_DEBUG   MACH_DEBUG   SCHED_DEBUG   VM_DEBUG   SECURITY ]
++#  KASAN =          [ DEVELOPMENT ]
++#
++######################################################################
++#
++machine		"arm64"						# <arm64>
++
++makeoptions	OSFMK_MACHINE = "arm64"				# <mach>
++
++options		COUNT_SYSCALLS		# count bsd system calls 	# <countcalls>
++options     TRASH_VFP_ON_SAVE   # <debug,trash_vfp>
++options		ALTERNATE_DEBUGGER	# <alternate_debugger>
++
++options   CONFIG_VNODES=1024		# <xsmall>
++
++options   CONFIG_FREEZE_SUSPENDED_MIN=4		# <xsmall>
++
++options	  CONFIG_MACH_APPROXIMATE_TIME
++
++options   CONFIG_KERNEL_INTEGRITY		# <kernel_integrity>
++
++options   INTERRUPT_MASKED_DEBUG=1			#      # <interrupt_masked_debug>
++
++options CONFIG_PGTRACE                                      # <pgtrace>
++options CONFIG_PGTRACE_NONKEXT                              # <pgtrace_nonkext>
++pseudo-device   pgtrace     1   init    pgtrace_dev_init    # <pgtrace_nonkext>
+diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
+index 3b7be4d..439253c 100644
+--- a/makedefs/MakeInc.def
++++ b/makedefs/MakeInc.def
+@@ -24,7 +24,7 @@ SUPPORTED_X86_64_MACHINE_CONFIGS = NONE
+ SUPPORTED_X86_64H_MACHINE_CONFIGS = NONE
+ 
+ SUPPORTED_ARM_MACHINE_CONFIGS = S7002 T8002 T8004
+-SUPPORTED_ARM64_MACHINE_CONFIGS = S5L8960X T7000 T7001 S8000 S8001 T8010 T8011 BCM2837
++SUPPORTED_ARM64_MACHINE_CONFIGS = S5L8960X T7000 T7001 S8000 S8001 T8010 T8011 BCM2837 MT8167
+ 
+ 
+ #
+@@ -61,6 +61,7 @@ MACHINE_FLAGS_ARM_T8004 = -DARM_BOARD_CONFIG_T8004
+ MACHINE_FLAGS_ARM64_T8010 = -DARM64_BOARD_CONFIG_T8010 -mcpu=hurricane
+ MACHINE_FLAGS_ARM64_T8011 = -DARM64_BOARD_CONFIG_T8011 -mcpu=hurricane
+ MACHINE_FLAGS_ARM64_BCM2837 = -DARM64_BOARD_CONFIG_BCM2837 -mcpu=cortex-a53
++MACHINE_FLAGS_ARM64_MT8167 = -DARM64_BOARD_CONFIG_MT8167 -mcpu=cortex-a35
+ 
+ 
+ #
+diff --git a/osfmk/arm/proc_reg.h b/osfmk/arm/proc_reg.h
+index 5d170e8..211a6fa 100644
+--- a/osfmk/arm/proc_reg.h
++++ b/osfmk/arm/proc_reg.h
+@@ -184,7 +184,7 @@
+ #define __PLATFORM_WKDM_ALIGNMENT_BOUNDARY__ (64)
+ #define __ARM_CLUSTER_COUNT__ 2
+ 
+-#elif defined (BCM2837)
++#elif defined (BCM2837) || defined (MT8167)
+ #define	__ARM_ARCH__	8
+ #define __ARM_VMSA__	8
+ #define	__ARM_SMP__ 	1
+@@ -328,7 +328,7 @@
+ 
+ #define	DFSR_WRITE		0x00000800	/* write data abort fault */
+ 
+-#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837)
++#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837) || defined (MT8167)
+ 
+ #define TEST_FSR_VMFAULT(status)	\
+ 				(((status) == FSR_PFAULT)	\
+@@ -538,7 +538,7 @@
+ #define L2_SWAY	(L2_CSIZE - L2_NWAY)		/* set size 1<<L2_SWAY */
+ #define L2_NSET	(L2_SWAY - L2_CLINE)		/* lines per way 1<<L2_NSET */
+ 
+-#elif defined (BCM2837) /* Raspberry Pi 3 */
++#elif defined (BCM2837) || defined (MT8167) /* Cortex-A53 and A35: same L1 geometry */
+ 
+ /* I-Cache. We don't have detailed spec so we just follow the ARM technical reference. */
+ #define MMU_I_CLINE	6
+diff --git a/osfmk/arm64/gic.c b/osfmk/arm64/gic.c
+new file mode 100644
+index 0000000..853edc2
+--- /dev/null
++++ b/osfmk/arm64/gic.c
+@@ -0,0 +1,135 @@
++/*
++ * GICv2 (GIC-400) support for boards without an Apple interrupt controller.
++ *
++ * Apple SoCs deliver the timer as an FIQ. On a GICv2 with secure firmware the
++ * normal world only gets IRQs, so the timer arrives through sleh_irq() and the
++ * handler below. No other interrupt is used yet: the console is polled and
++ * the secondary CPUs are not started.
++ *
++ * Copyright (c) 2026 the x04g-ios12 authors
++ * SPDX-License-Identifier: APSL-2.0
++ */
++#include <pexpert/arm64/board_config.h>
++
++#if defined(ARM_BOARD_HAS_GICV2)
++
++#include <kern/kalloc.h>
++#include <kern/machine.h>
++#include <kern/thread.h>
++#include <arm/cpu_data.h>
++#include <arm/cpu_data_internal.h>
++#include <arm/machine_routines.h>
++#include <arm/rtclock.h>
++#include <machine/atomic.h>
++#include <pexpert/pexpert.h>
++
++/* Distributor */
++#define GICD_CTLR		0x000
++#define GICD_TYPER		0x004
++#define GICD_ISENABLER(n)	(0x100 + 4 * (n))
++#define GICD_ICENABLER(n)	(0x180 + 4 * (n))
++#define GICD_ICPENDR(n)		(0x280 + 4 * (n))
++#define GICD_IPRIORITYR(irq)	(0x400 + (irq))		/* byte registers */
++
++/* CPU interface */
++#define GICC_CTLR		0x000
++#define GICC_PMR		0x004
++#define GICC_IAR		0x00C
++#define GICC_EOIR		0x010
++
++#define GIC_ENABLE		1	/* the only enable bit the normal world sees */
++#define GIC_IRQ_MASK		0x3FF
++#define GIC_IRQ_SPECIAL		1020	/* 1020-1023: nothing for us */
++
++#define TIMER_IRQ		30	/* EL1 physical timer, a per-CPU interrupt */
++
++static vm_offset_t gic_dist;
++static vm_offset_t gic_cpu;
++
++static uint32_t
++gic_read(vm_offset_t base, uint32_t reg)
++{
++	return *(volatile uint32_t *)(base + reg);
++}
++
++static void
++gic_write(vm_offset_t base, uint32_t reg, uint32_t value)
++{
++	*(volatile uint32_t *)(base + reg) = value;
++}
++
++/* Installed as every CPU's interrupt_handler; runs with interrupts masked. */
++static void
++gic_handle_irq(__unused void *target, __unused void *refCon, __unused void *nub,
++    __unused int source)
++{
++	for (;;) {
++		uint32_t iar = gic_read(gic_cpu, GICC_IAR);
++		uint32_t irq = iar & GIC_IRQ_MASK;
++
++		if (irq >= GIC_IRQ_SPECIAL) {
++			return;
++		}
++
++		if (irq == TIMER_IRQ) {
++			/* As in sleh_fiq(). This sets the next deadline. */
++			getCpuDatap()->cpu_decrementer = -1;
++			rtclock_intr(TRUE);
++		} else {
++			/* Nothing enables these; do not let one storm. */
++			gic_write(gic_dist, GICD_ICENABLER(irq / 32), 1U << (irq % 32));
++			kprintf("gic: unexpected interrupt %u, disabled\n", irq);
++		}
++
++		/*
++		 * The timer line drops when its new deadline takes effect.
++		 * Finish that before the GIC may signal the interrupt again.
++		 */
++		__builtin_arm_isb(ISB_SY);
++		__builtin_arm_dsb(DSB_SY);
++		gic_write(gic_cpu, GICC_EOIR, iar);
++	}
++}
++
++/*
++ * Called on each CPU with interrupts masked. "boot" is true for the first,
++ * which also sets up the shared distributor.
++ */
++void
++ml_gic_init(vm_offset_t dist_base, vm_offset_t cpu_base, boolean_t boot)
++{
++	cpu_data_t *cdp = getCpuDatap();
++	uint32_t banks, i;
++
++	assert(ml_get_interrupts_enabled() == FALSE);
++
++	if (boot) {
++		gic_dist = dist_base;
++		gic_cpu = cpu_base;
++
++		banks = (gic_read(gic_dist, GICD_TYPER) & 0x1F) + 1;
++		gic_write(gic_dist, GICD_CTLR, 0);
++		/* Bank 0 is per-CPU and handled below. */
++		for (i = 1; i < banks; i++) {
++			gic_write(gic_dist, GICD_ICENABLER(i), 0xFFFFFFFF);
++			gic_write(gic_dist, GICD_ICPENDR(i), 0xFFFFFFFF);
++		}
++		gic_write(gic_dist, GICD_CTLR, GIC_ENABLE);
++	}
++
++	gic_write(gic_dist, GICD_ICENABLER(0), 0xFFFFFFFF);
++	gic_write(gic_dist, GICD_ICPENDR(0), 0xFFFFFFFF);
++	*(volatile uint8_t *)(gic_dist + GICD_IPRIORITYR(TIMER_IRQ)) = 0x80;
++	gic_write(gic_dist, GICD_ISENABLER(0), 1U << TIMER_IRQ);
++
++	cdp->interrupt_handler = gic_handle_irq;
++	cdp->interrupts_enabled = TRUE;
++
++	gic_write(gic_cpu, GICC_PMR, 0xF0);
++	gic_write(gic_cpu, GICC_CTLR, GIC_ENABLE);
++	__builtin_arm_dsb(DSB_SY);
++
++	kprintf("gic: ready, timer on interrupt %u\n", TIMER_IRQ);
++}
++
++#endif /* defined(ARM_BOARD_HAS_GICV2) */
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index e9a2243..82e917d 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1760,7 +1760,7 @@ fiq_context_init(boolean_t enable_fiq __unused)
+ void
+ fiq_context_bootstrap(boolean_t enable_fiq)
+ {
+-#if defined(APPLE_ARM64_ARCH_FAMILY) || defined(BCM2837)
++#if defined(APPLE_ARM64_ARCH_FAMILY) || defined(BCM2837) || defined(MT8167)
+ 	/* Could fill in our own ops here, if we needed them */
+ 	uint64_t 	ticks_per_sec, ticks_per_event, events_per_sec;
+ 	uint32_t	bit_index;
+diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
+index 6861142..b23dbd9 100644
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -25,6 +25,7 @@ osfmk/arm/caches.c		standard
+ osfmk/arm64/caches_asm.s		standard
+ osfmk/arm64/copyio.c	standard
+ osfmk/arm64/cpu.c		standard
++osfmk/arm64/gic.c		standard
+ osfmk/arm/cpu_common.c		standard
+ osfmk/arm/cpuid.c   standard
+ osfmk/arm/data.s	standard
+diff --git a/pexpert/arm/pe_identify_machine.c b/pexpert/arm/pe_identify_machine.c
+index d94942e..8bbad7d 100644
+--- a/pexpert/arm/pe_identify_machine.c
++++ b/pexpert/arm/pe_identify_machine.c
+@@ -110,6 +110,15 @@ pe_identify_machine(boot_args * bootArgs)
+ 		 */
+ 		__asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(cntfrq));
+ 		tclk = cntfrq ? (uint32_t)cntfrq : 19200000;
++	} else if (!strcmp(gPESoCDeviceType, "mt8167-io")) {
++		uint64_t cntfrq = 0;
++
++		mclk = 1300000000;
++		hclk = mclk / 4;
++		pclk = hclk / 2;
++		/* 13 MHz on the clock; QEMU differs. */
++		__asm__ volatile("mrs %0, CNTFRQ_EL0" : "=r"(cntfrq));
++		tclk = cntfrq ? (uint32_t)cntfrq : 13000000;
+ 	} else
+ 		use_dt = 1;
+ 
+@@ -323,6 +332,12 @@ static struct tbd_ops    t8015_funcs = {NULL, NULL, NULL};
+ static struct tbd_ops    bcm2837_funcs = {NULL, NULL, NULL};
+ #endif /* defined(ARM_BOARD_CLASS_BCM2837) */
+ 
++#if defined(ARM_BOARD_CLASS_MT8167)
++static struct tbd_ops    mt8167_funcs = {NULL, NULL, NULL};
++static vm_offset_t       gGicCpuBase;
++extern void ml_gic_init(vm_offset_t dist_base, vm_offset_t cpu_base, boolean_t boot);
++#endif /* defined(ARM_BOARD_CLASS_MT8167) */
++
+ vm_offset_t	gPicBase;
+ vm_offset_t	gTimerBase;
+ vm_offset_t	gSocPhys;
+@@ -564,6 +579,12 @@ pe_arm_map_interrupt_controller(void)
+ 		DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size);
+ 		gPicBase = ml_io_map(soc_phys + *reg_prop, *(reg_prop + 1));
+ 		kprintf("pe_arm_map_interrupt_controller: gPicBase: 0x%lx\n", (unsigned long)gPicBase);
++#if defined(ARM_BOARD_CLASS_MT8167)
++		/* "reg" is the GIC distributor, then its CPU interface. */
++		if (prop_size < 4 * sizeof(uintptr_t))
++			panic("interrupt-controller needs two reg entries for a GICv2");
++		gGicCpuBase = ml_io_map(soc_phys + reg_prop[2], reg_prop[3]);
++#endif
+ 	}
+ 	if (gPicBase == 0) {
+ 		kprintf("pe_arm_map_interrupt_controller: failed to find the interrupt-controller.\n");
+@@ -690,6 +711,13 @@ pe_arm_init_timer(void *args)
+ 	if (!strcmp(gPESoCDeviceType, "bcm2837-io")) {
+ 		tbd_funcs = &bcm2837_funcs;
+ 	} else
++#endif
++#if defined(ARM_BOARD_CLASS_MT8167)
++	if (!strcmp(gPESoCDeviceType, "mt8167-io")) {
++		tbd_funcs = &mt8167_funcs;
++		/* args is NULL on every CPU but the first. */
++		ml_gic_init(gPicBase, gGicCpuBase, args != NULL);
++	} else
+ #endif
+ 		return 0;
+ 
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 6e65a0a..3ce9f4c 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -410,6 +410,16 @@ PE_create_console(void)
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+ 	else
+ 		PE_initialize_console(&PE_state.video, kPETextMode);
++
++#if defined(ARM_BOARD_CLASS_MT8167)
++	/*
++	 * The X04G has no reachable serial port, so show the log on the screen
++	 * from here on. Apple platforms wait for their interrupt controller
++	 * driver to do this.
++	 */
++	if (PE_state.video.v_baseAddr)
++		initialize_screen(NULL, kPEAcquireScreen);
++#endif
+ }
+ 
+ int
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index dc594da..ebc91ff 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -800,6 +800,67 @@ static struct pe_serial_functions pi3_uart_serial_functions =
+ };
+ 
+ #endif /* PI3_UART */
++#ifdef UART_16550
++/*
++ * Polled 16550. The boot loader has set the line speed, so this only moves
++ * bytes. Register spacing comes from the device tree ("reg-shift").
++ */
++#define UART_16550_THR		0
++#define UART_16550_RBR		0
++#define UART_16550_LSR		5
++#define UART_16550_LSR_DR	0x01
++#define UART_16550_LSR_THRE	0x20
++
++static uint32_t uart_16550_shift = 2;
++
++static uint32_t
++uart_16550_read(uint32_t reg)
++{
++	vm_offset_t addr = uart_base + (reg << uart_16550_shift);
++
++	return uart_16550_shift == 2 ? *(volatile uint32_t *)addr : *(volatile uint8_t *)addr;
++}
++
++static void uart_16550_init(void)
++{
++}
++
++static int uart_16550_tr0(void)
++{
++	return (uart_16550_read(UART_16550_LSR) & UART_16550_LSR_THRE) != 0;
++}
++
++static void uart_16550_td0(int c)
++{
++	vm_offset_t addr = uart_base + (UART_16550_THR << uart_16550_shift);
++
++	if (uart_16550_shift == 2)
++		*(volatile uint32_t *)addr = (uint8_t)c;
++	else
++		*(volatile uint8_t *)addr = (uint8_t)c;
++}
++
++static int uart_16550_rr0(void)
++{
++	return (uart_16550_read(UART_16550_LSR) & UART_16550_LSR_DR) != 0;
++}
++
++static int uart_16550_rd0(void)
++{
++	return (int)(uart_16550_read(UART_16550_RBR) & 0xff);
++}
++
++static struct pe_serial_functions uart_16550_serial_functions =
++{
++	.uart_init = uart_16550_init,
++	.uart_set_baud_rate = NULL,
++	.tr0 = uart_16550_tr0,
++	.td0 = uart_16550_td0,
++	.rr0 = uart_16550_rr0,
++	.rd0 = uart_16550_rd0
++};
++#endif /* UART_16550 */
++
+ /*****************************************************************************/
+ int
+ serial_init(void)
+@@ -872,6 +933,19 @@ serial_init(void)
+ 	if (soc_base == 0)
+ 		return 0;
+ 
++#ifdef UART_16550
++	/* Without this node there is no serial console, and kprintf() uses the screen. */
++	if (DTFindEntry("name", "uart0", &entryP) != kSuccess ||
++	    DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size) != kSuccess)
++		return 0;
++	uart_base = ml_io_map(soc_base + reg_prop[0], reg_prop[1]);
++	if (DTGetProperty(entryP, "reg-shift", (void **)&prop_value, &prop_size) == kSuccess)
++		uart_16550_shift = *prop_value;
++	gPESF = &uart_16550_serial_functions;
++	uart_initted = 1;
++	return 1;
++#endif /* UART_16550 */
++
+ #ifdef DOCKFIFO_UART
+ 	no_dockfifo_uart = 0;
+ 	PE_parse_boot_argn("no-dockfifo-uart", &no_dockfifo_uart, sizeof(no_dockfifo_uart));
+diff --git a/pexpert/pexpert/arm64/MT8167.h b/pexpert/pexpert/arm64/MT8167.h
+new file mode 100644
+index 0000000..c3a9b7d
+--- /dev/null
++++ b/pexpert/pexpert/arm64/MT8167.h
+@@ -0,0 +1,26 @@
++/*
++ * MediaTek MT8167 (Xiaomi Mi Smart Clock, X04G): 4x Cortex-A35, GIC-400,
++ * generic timer. Addresses come from the device tree, so the same kernel also
++ * runs on QEMU's virt machine.
++ *
++ * Copyright (c) 2026 the x04g-ios12 authors
++ * SPDX-License-Identifier: APSL-2.0
++ */
++#ifndef _PEXPERT_ARM_MT8167_H
++#define _PEXPERT_ARM_MT8167_H
++
++#ifdef MT8167
++#include "arm64_common.h"
++#endif
++
++#define NO_MONITOR 1
++#define NO_ECORE 1
++
++#ifndef ASSEMBLER
++
++/* 16550-compatible console, used only if the device tree has a uart0 node. */
++#define UART_16550
++
++#endif /* ! ASSEMBLER */
++
++#endif /* ! _PEXPERT_ARM_MT8167_H */
+diff --git a/pexpert/pexpert/arm64/Makefile b/pexpert/pexpert/arm64/Makefile
+index 49f2b88..fef39ac 100644
+--- a/pexpert/pexpert/arm64/Makefile
++++ b/pexpert/pexpert/arm64/Makefile
+@@ -21,7 +21,8 @@ DATAFILES = \
+ 	typhoon.h \
+ 	twister.h \
+ 	hurricane.h \
+-	BCM2837.h
++	BCM2837.h \
++	MT8167.h
+ 
+ 
+ INSTALL_MD_LIST	= ${DATAFILES}
+diff --git a/pexpert/pexpert/arm64/board_config.h b/pexpert/pexpert/arm64/board_config.h
+index 0739dc4..664c5f5 100644
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -171,4 +171,17 @@
+ #define UNCORE_NCTRS 8
+ #endif  /* ARM64_BOARD_CONFIG_BCM2837 */
+ 
++#ifdef ARM64_BOARD_CONFIG_MT8167
++#define MT8167
++#define ARM_ARCH_TIMER
++#include <pexpert/arm64/MT8167.h>
++#define __ARM_L2CACHE_SIZE_LOG__ 19
++#define ARM_BOARD_CLASS_MT8167
++#define ARM_BOARD_HAS_GICV2
++#define CPU_COUNT 4
++/* Not real counters; see the BCM2837 block. */
++#define CORE_NCTRS 8
++#define UNCORE_NCTRS 8
++#endif  /* ARM64_BOARD_CONFIG_MT8167 */
++
+ #endif /* ! _PEXPERT_ARM_BOARD_CONFIG_H */

@@ -1,0 +1,56 @@
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 0d15f8f..af7604d 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -784,6 +784,39 @@ kdp_machine_reboot(void)
+ 	kdp_machine_reboot_type(kPEPanicRestartCPU);
+ }
+ 
++#if CONFIG_EMBEDDED
++/*
++ * The report is longer than a small screen, so its first lines, which say what
++ * went wrong, scroll away. With no serial port there is no other copy to read:
++ * print them again once the rest is out. The panic log starts with them.
++ */
++static void
++repeat_panic_message(void)
++{
++	static const char header[] = "\n==== What went wrong ====\n";
++	static const char next[] = "\nDebugger message:";
++	const size_t next_len = sizeof(next) - 1;
++	const size_t max = 1200;
++	size_t len, i;
++
++	if (console_is_serial() || debug_buf_base == NULL || debug_buf_ptr <= debug_buf_base) {
++		return;
++	}
++	len = MIN((size_t)(debug_buf_ptr - debug_buf_base), max);
++
++	for (i = 0; i < sizeof(header) - 1; i++) {
++		cnputc(header[i]);
++	}
++	for (i = 0; i < len; i++) {
++		if (len - i >= next_len && strncmp(debug_buf_base + i, next, next_len) == 0) {
++			break;
++		}
++		cnputc(debug_buf_base[i]);
++	}
++	cnputc('\n');
++}
++#endif /* CONFIG_EMBEDDED */
++
+ /*
+  * Gather and save diagnostic information about a panic (or Debugger call).
+  *
+@@ -877,6 +910,11 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
+ 		 */
+ 		SavePanicInfo(debugger_message, debugger_panic_data, debugger_panic_options);
+ 
++#if CONFIG_EMBEDDED
++		if (debugger_current_op == DBOP_PANIC)
++			repeat_panic_message();
++#endif
++
+ #if DEVELOPMENT || DEBUG
+ 		DEBUGGER_DEBUGGING_NESTED_PANIC_IF_REQUESTED((debugger_panic_options & DEBUGGER_OPTION_RECURPANIC_POSTLOG));
+ #endif

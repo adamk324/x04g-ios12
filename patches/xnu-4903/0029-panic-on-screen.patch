@@ -1,0 +1,50 @@
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index c8abeb6..dcace85 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -879,7 +879,9 @@ consdebug_putc(char c)
+ 
+ 	debug_putc(c);
+ 
+-	if (!console_is_serial() && !disable_serial_output)
++	/* With no serial port, PE_kputc is cnputc: do not print twice. */
++	if (!console_is_serial() && !disable_serial_output &&
++	    (disableConsoleOutput || PE_kputc != cnputc))
+ 		PE_kputc(c);
+ }
+ 
+@@ -891,7 +893,9 @@ consdebug_putc_unbuffered(char c)
+ 
+ 	debug_putc(c);
+ 
+-	if (!console_is_serial() && !disable_serial_output)
++	/* With no serial port, PE_kputc is cnputc: do not print twice. */
++	if (!console_is_serial() && !disable_serial_output &&
++	    (disableConsoleOutput || PE_kputc != cnputc))
+ 			PE_kputc(c);
+ }
+ 
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 3ce9f4c..01dd14d 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -81,6 +81,19 @@ check_for_panic_log(void)
+ 	unsigned int size;
+ 	uintptr_t *reg_prop;
+ 	uint32_t *panic_region_length;
++#if defined(ARM_BOARD_CLASS_MT8167)
++	/*
++	 * Without a panic region, panic() faults on its own log and loops. Use
++	 * this buffer unless the boot loader describes a region that survives a
++	 * reset. The report still reaches the screen.
++	 */
++	static uint8_t panic_buffer[PAGE_MAX_SIZE] __attribute__((aligned(8)));
++
++	gPanicBase = (vm_offset_t)panic_buffer;
++	gPanicSize = sizeof(panic_buffer);
++	panic_text_len = sizeof(panic_buffer) - sizeof(struct embedded_panic_header);
++	panic_info = (struct embedded_panic_header *)gPanicBase;
++#endif
+ 
+ 	/*
+ 	 * Find the vram node in the device tree
