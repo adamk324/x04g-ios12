@@ -87,15 +87,13 @@ Interrupt-masked watchdog: under TCG the scheduler maintenance path exceeded
 the ~1 s limit. `cpu-factor=100` (existing boot arg) suppresses it for QEMU
 testing; this is a harness tuning, not a hardware fix.
 
-Current blocker: after the platform expert starts, CPU 0 spins with PC in
-`ml_get_timebase` (`CNTPCT_EL0` read). The FP chain shows
-`Call_continuation -> thread_terminate -> thread_apc_ast ->
-mach_absolute_time`, i.e. a scheduler/thread-termination loop repeatedly
-reading the timebase, not a fault in the clock code. The 10-try monotonic
-CAS loop in `mach_absolute_time` is unrolled and bounded, so the spin is in
-its caller. Confirmed stuck: serial output is unchanged after 180 s
-(1659 bytes, ending at `X04GPlatformExpert: started`), so this is not TCG
-slowness.
+Hang after the platform expert: **cause found 2026-12-23**. It was first
+logged as a timebase/`thread_terminate` spin, which was wrong: CPU 0 was in
+`processor_idle`. The boot thread was blocked in `ml_get_max_cpus()`, called
+from `commpage_populate()`, because nothing in the public tree calls
+`ml_init_max_cpus()` on this platform. Patch 0016 does. With that call made
+from the debugger, boot reaches `bsd_init` and panics in `pthread_init`
+(`pthread kernel extension not loaded`). See HANDOFF.md section 11.
 
 Fixed along the way: BCM2837 hardcoded the timebase to 1 MHz (the system
 timer) while `ml_get_hwclock()` reads `CNTPCT_EL0`. Patch 0015 reads

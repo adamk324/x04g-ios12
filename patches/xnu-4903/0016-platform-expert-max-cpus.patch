@@ -1,0 +1,34 @@
+diff --git a/iokit/Kernel/X04GPlatformExpert.cpp b/iokit/Kernel/X04GPlatformExpert.cpp
+index d9380ef..6804157 100644
+--- a/iokit/Kernel/X04GPlatformExpert.cpp
++++ b/iokit/Kernel/X04GPlatformExpert.cpp
+@@ -10,6 +10,10 @@
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOPlatformExpert.h>
+ 
++extern "C" {
++#include <machine/machine_routines.h>
++}
++
+ class X04GPlatformExpert : public IODTPlatformExpert
+ {
+ 	OSDeclareDefaultStructors(X04GPlatformExpert);
+@@ -40,6 +44,18 @@ X04GPlatformExpert::start(IOService *provider)
+ 		return false;
+ 	}
+ 
++	/*
++	 * ml_get_max_cpus() sleeps with no timeout until ml_init_max_cpus() has
++	 * run; commpage_populate() is the first caller, right after IOKit
++	 * starts. The only public caller of ml_init_max_cpus() is
++	 * IOCPUInterruptController::initCPUInterruptController(), which the
++	 * closed platform kext drives. Only the first call takes effect.
++	 *
++	 * Report 1, not the device-tree count: no IOCPU driver exists yet, so
++	 * the secondary CPUs are never registered or started.
++	 */
++	ml_init_max_cpus(1);
++
+ 	IOLog("X04GPlatformExpert: started\n");
+ 	return true;
+ }

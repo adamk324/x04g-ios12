@@ -25,18 +25,19 @@ project directory for the feasibility analysis.
 | Item | State | Evidence |
 |---|---|---|
 | XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
-| Kernel boots in QEMU raspi3b | **Partially** | Serial console prints kernel startup until `X04GPlatformExpert: started`, then spins |
+| Kernel boots in QEMU raspi3b | **Partially** | With patch 0016 it gets past `X04GPlatformExpert: started`, reaches `bsd_init` and panics in `pthread_init` (section 11) |
 | PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
 | Platform expert | **Starts** | `X04GPlatformExpert: started` |
 | iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
 | Root pruning | **Works** | Pruned copy measured at 3.3 GiB |
 | Local QEMU on the user's PC | **Works** | QEMU 11.2; bare-metal PL011 test prints `PL011 HELLO` |
-| GDB stub debugging | **Works** | Hardware breakpoint at `_panic` VA returns x0–x3 |
+| GDB stub debugging | **Works** | Hardware breakpoint at `_panic` VA returns x0–x3; `tools/qemu_threads.py` backtraces blocked threads |
 | LK boot chain facts | Documented | From `X04G_LINUX` analysis of this unit's LK |
 
 ## 3. What is not working
 
-- XNU does **not** finish booting. It spins after the platform expert starts.
+- XNU does **not** finish booting. The hang after the platform expert is
+  fixed (patch 0016); it now panics in `pthread_init`.
 - No MT8167 machine config exists yet in XNU (only BCM2837).
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run.
@@ -47,7 +48,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       15 patches applied to XNU 4903 in order
+patches/xnu-4903/                       16 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -76,7 +77,8 @@ gh workflow run xnu-build.yml \
 The job:
 
 1. clones `apple-oss-distributions/xnu` at the requested ref;
-2. applies every patch in `patch_dir` that applies cleanly;
+2. applies every patch in `patch_dir` in order with `tools/apply_patches.sh`;
+   the job fails at the first patch that does not apply, or if there are none;
 3. links the KDK into the SDK (`$SDKROOT/usr/local/{include,lib}/kernel`);
 4. installs bison;
 5. runs:
@@ -135,7 +137,20 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 .\tools\run_qemu_visible.ps1 -Bin out\qemu\stub.bin -RamBin out\qemu\ram.bin
 ```
 
-### 6.4 Rebuild the loader stub (only if `tools/stub/stub.S` changes)
+### 6.4 Debug a hang
+
+The gdbstub only shows running CPUs. If CPU 0 is in `processor_idle`, the
+problem is a blocked thread. Add `-gdb tcp:127.0.0.1:1234` to the QEMU command
+and list every thread's backtrace:
+
+```
+python tools/qemu_threads.py --kernel out/kernel.development.bcm2837.unstripped
+```
+
+Its structure offsets are for this kernel config. `lldb` can also attach with
+`gdb-remote 127.0.0.1:1234`.
+
+### 6.5 Rebuild the loader stub (only if `tools/stub/stub.S` changes)
 
 ```
 zig cc --target=aarch64-freestanding -nostdlib -o out/stub.elf tools/stub/stub.S
@@ -161,6 +176,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0013 minimal-platform-expert | `iokit/Kernel/X04GPlatformExpert.cpp` (new), `iokit/KernelConfigTables.cpp`, `iokit/conf/files` | concrete iOS platform kext is closed; `IODTPlatformExpert` is abstract. Adds a minimal subclass and replaces the panic fallback |
 | 0014 read-random-early-fallback | `osfmk/prng/prng_random.c` | `register_and_init_prng()` is a closed-platform function never called in the public tree; `read_random` locked a NULL mutex |
 | 0015 bcm2837-cntfrq | `pexpert/arm/pe_identify_machine.c` | hardcoded 1 MHz timebase while `CNTPCT_EL0` runs at 62.5 MHz (QEMU) / 19.2 MHz (Pi); read `CNTFRQ_EL0` |
+| 0016 platform-expert-max-cpus | `iokit/Kernel/X04GPlatformExpert.cpp` | `ml_get_max_cpus()` blocks the boot thread forever unless a closed platform kext causes `ml_init_max_cpus()`; call it with 1 (boot CPU only) |
 
 ## 8. Project files changed and why
 
@@ -180,6 +196,8 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | `tools/ci_errors.py` | summarize compiler errors from a failed Actions run; saves the raw log |
 | `tools/xnu4903_image.py` | Mach-O parser, ADT builder, XNU 4903 `boot_args`, QEMU image generator |
 | `tools/qemu_gdb.py` | minimal GDB-RSP client for QEMU: breakpoints, registers, memory strings |
+| `tools/qemu_threads.py` | backtrace all XNU threads, including blocked ones, over the gdbstub |
+| `tools/apply_patches.sh` | apply the patch queue in order; fail on the first patch that does not apply |
 | `tools/qmp_regs.py` | QMP register/memory queries |
 | `tools/mk_pi_image.py` | wrap a raw AArch64 binary in the Linux arm64 Image header |
 | `tools/run_qemu_visible.ps1` | launch QEMU in a visible console with serial on stdio; optional RAM image |
@@ -192,7 +210,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 15 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 16 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `dipa-studio/ios-sweet` | MIT | Architecture reference for XNU porting; its `qemu-sweet.py`/`mkadt.py` informed our QEMU/image tools. Its patches were **not** reused (only 1/81 applies to 4903) |
 | `blueberrypieos/pieboot` | BSD-2-Clause | Reference XNU bootloader; `qemu_pieboot.sh` builds it with a 256-byte `boot_args` adaptation. Not yet booting |
@@ -218,34 +236,55 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 ## 11. Current error
 
-Serial output stops after:
+### Solved: hang after `X04GPlatformExpert: started`
+
+The old diagnosis (a timebase/`thread_terminate` spin, possibly SMP) was
+wrong. CPU 0 was in the idle loop: `Call_continuation -> idle_thread ->
+processor_idle`. The timer worked and scheduler maintenance kept running.
+
+`tools/qemu_threads.py` showed the blocked boot thread:
 
 ```
-X04GPlatformExpert: started
+kernel_bootstrap_thread -> vm_commpage_init -> commpage_populate
+  -> ml_get_max_cpus -> thread_block
 ```
 
-CPU 0 spins with PC in `ml_get_timebase` (`CNTPCT_EL0` read). The frame chain is:
+`ml_get_max_cpus()` waits with no timeout for `ml_init_max_cpus()`. The only
+public caller of that is `IOCPUInterruptController::initCPUInterruptController()`,
+which the closed platform kext drives. Patch 0016 calls `ml_init_max_cpus(1)`
+from `X04GPlatformExpert::start()`.
+
+Evidence:
+
+- old kernel, untouched: `ml_init_max_cpus` is not reached in 30 s;
+- old kernel, with the debugger making the patch's call at the patch's call
+  site: the hang is gone and `bsd_init` runs;
+- kernel built with patch 0016 (CI run `51384704176`): same result, with and
+  without a debugger attached.
+
+### Current: pthread panic
+
+About 30 s after that point:
 
 ```
-Call_continuation -> thread_terminate -> thread_apc_ast -> mach_absolute_time
+panic: "pthread kernel extension not loaded (function table is NULL)."
+  bsd_init -> pthread_init -> panic
 ```
 
-The 10-attempt monotonic CAS loop in `mach_absolute_time` is unrolled and
-bounded, so the spin is in its caller. A 180-second run produced no new
-serial output (1659 bytes total), so it is not TCG slowness.
+The panic report prints on serial, then the kernel waits for a remote debugger.
 
 ## 12. Next step
 
-Scheduler/SMP bring-up on a non-Apple platform:
-
-1. Determine why `thread_terminate`/APC processing spins. It may be waiting
-   for secondary CPUs that XNU expects to start, while QEMU's secondaries
-   are parked at EL3.
-2. Options: a single-CPU XNU configuration, a proper secondary-CPU parking
-   and release mechanism (PSCI or spin table), or the boot CPU driver for
-   BCM2837/MT8167.
-3. Then continue toward the MT8167 machine config (GIC-400, 8250 UART) and
-   the clock LK shim.
+1. Provide the pthread function table. It is normally registered by the
+   separate `pthread.kext` through `pthread_kext_register()`. Apple publishes
+   `libpthread` source with a `kern/` directory; check that a version matching
+   XNU 4903 fits before considering stubs.
+2. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
+   for an `IORTC` resource, and this port has no RTC driver.
+3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
+   way to release the secondaries. `ml_init_max_cpus(1)` must be raised then;
+   only its first call takes effect.
+4. Then the MT8167 machine config (GIC-400, 8250 UART) and the clock LK shim.
 
 ## 13. Tested vs assumed
 
@@ -254,14 +293,18 @@ Scheduler/SMP bring-up on a non-Apple platform:
 - XNU 4903 builds for ARM64/BCM2837; the kernel binary exists.
 - The kernel runs in QEMU, prints to the PL011 console, and starts the
   platform expert.
-- The spin location and call chain above.
+- The hang's cause, and that a CI-built kernel with patch 0016 boots past it to
+  the `pthread_init` panic.
+- The workflow applies all 16 patches on GitHub. The failure path was only
+  tested by running the script locally.
+- All 16 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+  fails on a stale patch and on an empty directory.
 - iOS 12.5.8 root DMG is unencrypted APFS; 4.1 GiB used; pruned copy 3.3 GiB.
 - IPSW root sizes for iOS 7–12.
 - QEMU raspi3b executes bare-metal AArch64 and captures PL011 output.
 
 **Assumed, not yet verified:**
 
-- That the spin is caused by SMP/secondary-CPU expectations (hypothesis).
 - That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
   a8r8g8b8 (from the device tree only; must be verified against the backup
   and stock LK).

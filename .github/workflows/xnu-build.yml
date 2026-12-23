@@ -48,16 +48,7 @@ jobs:
         env:
           PATCH_DIR: ${{ github.event.inputs.patch_dir || 'patches/xnu-4903' }}
         run: |
-          cd xnu
-          ls "../$PATCH_DIR"
-          for p in "../$PATCH_DIR"/*.patch; do
-            echo "== $p"
-            if git apply --check "$p"; then
-              git apply "$p"
-            else
-              echo "SKIP (does not apply): $p"
-            fi
-          done
+          bash tools/apply_patches.sh xnu "$PATCH_DIR"
 
       - name: Toolchain
         run: |
