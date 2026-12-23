@@ -40,7 +40,7 @@ project directory for the feasibility analysis.
   fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018)
   and the missing crypto (0019, 0020). HFS+ works from
   a RAM disk, but there is no storage driver, so iOS files are out of reach.
-- An MT8167 machine config exists (patch 0028) but has not been built or booted yet.
+- The MT8167 kernel has only run on QEMU `virt`, never on the clock.
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run, only `tools/init/init.c`.
 - No framebuffer debugging path is implemented yet.
@@ -50,7 +50,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       28 patches applied to XNU 4903 in order
+patches/xnu-4903/                       30 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -225,6 +225,8 @@ llvm-objcopy -O binary -j .text out/stub.elf tools/stub/stub_virt.bin
 | 0026 builtin-hfs | `bsd/hfs/hfs_builtin*`, `bsd/conf/`, `bsd/kern/bsd_init.c` | build HFS+ into the kernel and register it after `vfsinit()`; per-file encryption and the original HFS format are off |
 | 0027 mockfs-require-macho | `bsd/miscfs/mockfs/mockfs_vfsops.c` | mockfs accepted any disk and is tried first, so HFS+ could never be root |
 | 0028 mt8167-board | `osfmk/arm64/gic.c` (new), `pexpert/`, `config/MASTER.arm64.mt8167` (new) | MT8167 machine config: GICv2, timer as IRQ 30, 16550 console, and the log on the framebuffer from early boot |
+| 0029 panic-on-screen | `osfmk/kern/printf.c`, `pexpert/arm/pe_init.c` | without a serial port, panics printed every character twice; without a panic region they faulted and looped |
+| 0030 repeat-panic-message | `osfmk/kern/debug.c` | the report is longer than the clock's screen, so repeat what went wrong at the end |
 
 ## 8. Project files changed and why
 
@@ -263,7 +265,7 @@ llvm-objcopy -O binary -j .text out/stub.elf tools/stub/stub_virt.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 28 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 30 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
 | BearSSL (`bearssl.org`) | MIT | AES, DES, GHASH, ChaCha20, MD5, SHA-512 and RSA code (patch 0019, licence included) |
@@ -358,18 +360,25 @@ symbolic link, 300 files in one directory, then a read-write remount and
 creating, writing, syncing, reading back and deleting. Four boots each.
 mockfs still boots.
 
+### Solved: MT8167 kernel in QEMU
+
+Patches 0028 to 0030 (last CI run `51418340746`). On QEMU `virt`, set up like
+the clock, the kernel boots to the test program and passes all 16 file checks,
+with a serial log and with only a 480x800 framebuffer. Two forced panics, an
+error message and a bad memory access, both end with a readable
+`==== What went wrong ====` on that screen.
+
 ### Current
 
-No known crash or hang. The kernel has nothing more to run.
+No known crash or hang in QEMU. Nothing has run on the clock.
 
 ## 12. Next step
 
 The clock is the target, so work goes to its hardware. QEMU stays a test
 harness: no drivers for devices the clock does not have.
 
-1. Build the MT8167 machine config (patch 0028) in CI and boot it on QEMU
-   `virt`, first with serial and then with only a framebuffer. There is no
-   UART adapter for the clock, so its log must appear on the screen.
+1. Back up the clock completely and rehearse a restore (section 14). Read the
+   framebuffer address and pixel format from the stock firmware.
 2. Build the LK shim and boot the kernel on the clock from RAM with
    `fastboot boot`, following the safety rules in section 14. The HFS+ test
    root works as a RAM disk, so no storage driver is needed yet:
@@ -409,14 +418,16 @@ Known crypto limits:
 - The hang's cause, and that a CI-built kernel with patch 0016 boots past it.
 - That `pthread_init` passes with patches 0017 and 0018, and `tcp_init` with
   0019 and 0020.
-- The workflow applies all 27 patches on GitHub. The failure path was only
+- The workflow applies all 30 patches on GitHub. The failure path was only
   tested by running the script locally.
 - That HFS+ roots, plain and journaled, can be read and written (section 11).
 - That the kernel boots to `tools/init/init.c` from a RAM disk without a
   debugger: console output, system calls, timed sleeps and a second thread.
+- That the MT8167 kernel boots on QEMU `virt` with only a framebuffer, and that
+  panics are readable there (section 11).
 - That a Cortex-A35 in the normal world gets the timer as GIC interrupt 30 on
   QEMU `virt` after `stub_virt.S` (bare-metal probe).
-- All 28 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- All 30 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - The crypto code of patch 0020 matches OpenSSL on thousands of random inputs
   per algorithm and exact arithmetic on Poly1305 edge cases, as an x86-64
@@ -427,7 +438,10 @@ Known crypto limits:
 
 **Assumed, not yet verified:**
 
-- That the MT8167 kernel links and boots. Its changed files compile locally.
+- The BCM2837 kernel with patches 0028 to 0030. Its changed files compile, but
+  the last one built and booted has 27 patches.
+- That the clock's panel shows the log upright. It is mounted rotated by 270
+  degrees and XNU's text console does not rotate, so expect sideways text.
 - That the clock's secure firmware leaves interrupts to the normal world as
   `stub_virt.S` does, and that LK leaves the framebuffer at `0x7f1c0000`.
 - HFS+ beyond those checks: journal replay after a crash, volumes over 16 MiB,
