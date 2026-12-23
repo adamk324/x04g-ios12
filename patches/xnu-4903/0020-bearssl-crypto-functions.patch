@@ -1,0 +1,1481 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 23e115d..1231ebb 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -418,6 +418,10 @@ void (*unmountroot_pre_hook)(void);
+ void
+ bsd_early_init(void)
+ {
++	extern void bearssl_crypto_register(void);
++
++	/* Before anything uses crypto; g_crypto_funcs becomes read-only later. */
++	bearssl_crypto_register();
+ 	sysctl_early_init();
+ }
+ 
+diff --git a/libkern/conf/files b/libkern/conf/files
+index a6702cd..ed22930 100644
+--- a/libkern/conf/files
++++ b/libkern/conf/files
+@@ -71,6 +71,42 @@ libkern/zlib/uncompr.c                                  optional zlib
+ libkern/zlib/zutil.c                                    optional zlib
+ 
+ libkern/crypto/register_crypto.c		optional crypto
++libkern/crypto/bearssl_crypto.c			optional crypto
++libkern/crypto/bearssl/aes_ct64.c	optional crypto
++libkern/crypto/bearssl/aes_ct64_cbcdec.c	optional crypto
++libkern/crypto/bearssl/aes_ct64_cbcenc.c	optional crypto
++libkern/crypto/bearssl/aes_ct64_ctr.c	optional crypto
++libkern/crypto/bearssl/aes_ct64_dec.c	optional crypto
++libkern/crypto/bearssl/aes_ct64_enc.c	optional crypto
++libkern/crypto/bearssl/ccopy.c	optional crypto
++libkern/crypto/bearssl/chacha20_ct.c	optional crypto
++libkern/crypto/bearssl/dec32le.c	optional crypto
++libkern/crypto/bearssl/dec64be.c	optional crypto
++libkern/crypto/bearssl/des_ct.c	optional crypto
++libkern/crypto/bearssl/des_ct_cbcdec.c	optional crypto
++libkern/crypto/bearssl/des_ct_cbcenc.c	optional crypto
++libkern/crypto/bearssl/des_support.c	optional crypto
++libkern/crypto/bearssl/enc32le.c	optional crypto
++libkern/crypto/bearssl/enc64be.c	optional crypto
++libkern/crypto/bearssl/ghash_ctmul64.c	optional crypto
++libkern/crypto/bearssl/i31_add.c	optional crypto
++libkern/crypto/bearssl/i31_bitlen.c	optional crypto
++libkern/crypto/bearssl/i31_decmod.c	optional crypto
++libkern/crypto/bearssl/i31_decode.c	optional crypto
++libkern/crypto/bearssl/i31_encode.c	optional crypto
++libkern/crypto/bearssl/i31_fmont.c	optional crypto
++libkern/crypto/bearssl/i31_modpow2.c	optional crypto
++libkern/crypto/bearssl/i31_montmul.c	optional crypto
++libkern/crypto/bearssl/i31_muladd.c	optional crypto
++libkern/crypto/bearssl/i31_ninv31.c	optional crypto
++libkern/crypto/bearssl/i31_sub.c	optional crypto
++libkern/crypto/bearssl/i31_tmont.c	optional crypto
++libkern/crypto/bearssl/i32_div32.c	optional crypto
++libkern/crypto/bearssl/md5.c	optional crypto
++libkern/crypto/bearssl/rsa_i31_pkcs1_vrfy.c	optional crypto
++libkern/crypto/bearssl/rsa_i31_pub.c	optional crypto
++libkern/crypto/bearssl/rsa_pkcs1_sig_unpad.c	optional crypto
++libkern/crypto/bearssl/sha2big.c	optional crypto
+ libkern/crypto/corecrypto_sha2.c		standard
+ libkern/crypto/corecrypto_sha1.c		optional crypto
+ libkern/crypto/corecrypto_md5.c			optional crypto
+diff --git a/libkern/crypto/bearssl/inner.h b/libkern/crypto/bearssl/inner.h
+index 07e1d0a..5bf8ac7 100644
+--- a/libkern/crypto/bearssl/inner.h
++++ b/libkern/crypto/bearssl/inner.h
+@@ -26,7 +26,7 @@
+ #define INNER_H__
+ 
+ #include <string.h>
+-#include <limits.h>
++#include <machine/limits.h>	/* XNU has no <limits.h> */
+ 
+ #include "config.h"
+ #include "bearssl.h"
+diff --git a/libkern/crypto/bearssl_crypto.c b/libkern/crypto/bearssl_crypto.c
+new file mode 100644
+index 0000000..9f28c58
+--- /dev/null
++++ b/libkern/crypto/bearssl_crypto.c
+@@ -0,0 +1,1400 @@
++/*
++ * XNU's crypto function table, implemented with BearSSL.
++ *
++ * libkern/crypto calls every cipher through g_crypto_funcs, which Apple fills
++ * from corecrypto.kext. That code is not under an open-source licence, so this
++ * port supplies the table itself:
++ *
++ *   BearSSL (MIT, libkern/crypto/bearssl)  AES, DES, GHASH, ChaCha20, MD5,
++ *                                          SHA-384/512, RSA verification
++ *   XNU (osfmk/corecrypto)                 SHA-1, SHA-256, HMAC
++ *   this file                              modes, padding and Poly1305
++ *
++ * Only what the kernel itself calls is provided. The other members of the
++ * table stay NULL; see the end of the file.
++ *
++ * Copyright (c) 2026 the x04g-ios12 authors
++ * SPDX-License-Identifier: MIT
++ */
++
++#include <libkern/crypto/register_crypto.h>
++#include <corecrypto/cc.h>
++#include <corecrypto/ccaes.h>
++#include <corecrypto/ccdes.h>
++#include <corecrypto/ccmd5.h>
++#include <corecrypto/ccsha1.h>
++#include <corecrypto/ccsha2.h>
++
++#include "bearssl/inner.h"
++
++/* prng_random.c; declared here because sys/random.h differs per component. */
++extern void read_random(void *buffer, unsigned int numbytes);
++
++void bearssl_crypto_register(void);
++
++#define AES_BLOCK 16
++#define DES_BLOCK 8
++
++static void
++xor_bytes(uint8_t *dst, const uint8_t *src, size_t len)
++{
++	for (size_t i = 0; i < len; i++) {
++		dst[i] ^= src[i];
++	}
++}
++
++static int
++aes_key_ok(size_t len)
++{
++	return len == 16 || len == 24 || len == 32;
++}
++
++/* ---- Digests ------------------------------------------------------------ */
++
++static void
++md5_compress(ccdigest_state_t state, size_t nblocks, const void *data)
++{
++	const unsigned char *p = data;
++
++	for (; nblocks > 0; nblocks--, p += CCMD5_BLOCK_SIZE) {
++		br_md5_round(p, ccdigest_u32(state));
++	}
++}
++
++/* BearSSL's SHA-512 block function is private; whole blocks go through it. */
++static void
++sha512_compress(ccdigest_state_t state, size_t nblocks, const void *data)
++{
++	br_sha512_context sc;
++
++	br_sha512_init(&sc);
++	memcpy(sc.val, ccdigest_u64(state), sizeof(sc.val));
++	br_sha512_update(&sc, data, nblocks * CCSHA512_BLOCK_SIZE);
++	memcpy(ccdigest_u64(state), sc.val, sizeof(sc.val));
++	cc_clear(sizeof(sc), &sc);
++}
++
++/* Merkle-Damgard padding; the length field is len_size bytes. */
++static uint8_t *
++digest_pad(const struct ccdigest_info *di, ccdigest_ctx_t ctx, size_t len_size)
++{
++	uint8_t *data = ccdigest_data(di, ctx);
++	size_t num = ccdigest_num(di, ctx);
++
++	ccdigest_nbits(di, ctx) += num * 8;
++	data[num++] = 0x80;
++	if (num > di->block_size - len_size) {
++		memset(data + num, 0, di->block_size - num);
++		di->compress(ccdigest_state(di, ctx), 1, data);
++		num = 0;
++	}
++	memset(data + num, 0, di->block_size - num);
++	return data + di->block_size - 8;
++}
++
++static void
++md5_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
++{
++	br_enc64le(digest_pad(di, ctx, 8), ccdigest_nbits(di, ctx));
++	di->compress(ccdigest_state(di, ctx), 1, ccdigest_data(di, ctx));
++	for (size_t i = 0; i < di->output_size / 4; i++) {
++		br_enc32le(digest + 4 * i, ccdigest_state_u32(di, ctx)[i]);
++	}
++}
++
++static void
++sha512_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
++{
++	br_enc64be(digest_pad(di, ctx, 16), ccdigest_nbits(di, ctx));
++	di->compress(ccdigest_state(di, ctx), 1, ccdigest_data(di, ctx));
++	for (size_t i = 0; i < di->output_size / 8; i++) {
++		br_enc64be(digest + 8 * i, ccdigest_state_u64(di, ctx)[i]);
++	}
++}
++
++static const uint32_t md5_iv[4] = {
++	0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
++};
++
++static const uint64_t sha384_iv[8] = {
++	0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
++	0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4
++};
++
++static const uint64_t sha512_iv[8] = {
++	0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
++	0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179
++};
++
++static const struct ccdigest_info md5_di = {
++	.output_size = CCMD5_OUTPUT_SIZE,
++	.state_size = CCMD5_STATE_SIZE,
++	.block_size = CCMD5_BLOCK_SIZE,
++	.oid_size = 10,
++	.oid = CC_DIGEST_OID_MD5,
++	.initial_state = md5_iv,
++	.compress = md5_compress,
++	.final = md5_final,
++};
++
++static const struct ccdigest_info sha384_di = {
++	.output_size = CCSHA384_OUTPUT_SIZE,
++	.state_size = CCSHA512_STATE_SIZE,
++	.block_size = CCSHA512_BLOCK_SIZE,
++	.oid_size = 11,
++	.oid = CC_DIGEST_OID_SHA384,
++	.initial_state = sha384_iv,
++	.compress = sha512_compress,
++	.final = sha512_final,
++};
++
++static const struct ccdigest_info sha512_di = {
++	.output_size = CCSHA512_OUTPUT_SIZE,
++	.state_size = CCSHA512_STATE_SIZE,
++	.block_size = CCSHA512_BLOCK_SIZE,
++	.oid_size = 11,
++	.oid = CC_DIGEST_OID_SHA512,
++	.initial_state = sha512_iv,
++	.compress = sha512_compress,
++	.final = sha512_final,
++};
++
++static void
++digest_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, void *digest)
++{
++	di->final(di, ctx, digest);
++}
++
++static void
++digest_oneshot(const struct ccdigest_info *di, unsigned long len, const void *data, void *digest)
++{
++	ccdigest_di_decl(di, ctx);
++
++	ccdigest_init(di, ctx);
++	ccdigest_update(di, ctx, len, data);
++	di->final(di, ctx, digest);
++	ccdigest_di_clear(di, ctx);
++}
++
++/* ---- AES-CBC ------------------------------------------------------------ */
++
++static int
++aes_cbc_enc_init(const struct ccmode_cbc *cbc __unused, cccbc_ctx *ctx, size_t key_len, const void *key)
++{
++	if (!aes_key_ok(key_len)) {
++		return -1;
++	}
++	br_aes_ct64_cbcenc_init((br_aes_ct64_cbcenc_keys *)ctx, key, key_len);
++	return 0;
++}
++
++static int
++aes_cbc_enc(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *in, void *out)
++{
++	memmove(out, in, nblocks * AES_BLOCK);
++	br_aes_ct64_cbcenc_run((const br_aes_ct64_cbcenc_keys *)ctx, iv, out, nblocks * AES_BLOCK);
++	return 0;
++}
++
++static int
++aes_cbc_dec_init(const struct ccmode_cbc *cbc __unused, cccbc_ctx *ctx, size_t key_len, const void *key)
++{
++	if (!aes_key_ok(key_len)) {
++		return -1;
++	}
++	br_aes_ct64_cbcdec_init((br_aes_ct64_cbcdec_keys *)ctx, key, key_len);
++	return 0;
++}
++
++static int
++aes_cbc_dec(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *in, void *out)
++{
++	memmove(out, in, nblocks * AES_BLOCK);
++	br_aes_ct64_cbcdec_run((const br_aes_ct64_cbcdec_keys *)ctx, iv, out, nblocks * AES_BLOCK);
++	return 0;
++}
++
++static const struct ccmode_cbc aes_cbc_encrypt = {
++	.size = sizeof(br_aes_ct64_cbcenc_keys),
++	.block_size = AES_BLOCK,
++	.init = aes_cbc_enc_init,
++	.cbc = aes_cbc_enc,
++};
++
++static const struct ccmode_cbc aes_cbc_decrypt = {
++	.size = sizeof(br_aes_ct64_cbcdec_keys),
++	.block_size = AES_BLOCK,
++	.init = aes_cbc_dec_init,
++	.cbc = aes_cbc_dec,
++};
++
++/* ---- AES-XTS (whole blocks only, like corecrypto's mode) ---------------- */
++
++struct xts_ctx {
++	union {
++		br_aes_ct64_cbcenc_keys enc;
++		br_aes_ct64_cbcdec_keys dec;
++	} data;
++	br_aes_ct64_cbcenc_keys tweak;
++};
++
++static void
++xts_enc_key_sched(const struct ccmode_xts *xts __unused, ccxts_ctx *ctx, size_t key_len,
++    const void *data_key, const void *tweak_key)
++{
++	struct xts_ctx *c = (struct xts_ctx *)ctx;
++
++	br_aes_ct64_cbcenc_init(&c->data.enc, data_key, key_len);
++	br_aes_ct64_cbcenc_init(&c->tweak, tweak_key, key_len);
++}
++
++static void
++xts_dec_key_sched(const struct ccmode_xts *xts __unused, ccxts_ctx *ctx, size_t key_len,
++    const void *data_key, const void *tweak_key)
++{
++	struct xts_ctx *c = (struct xts_ctx *)ctx;
++
++	br_aes_ct64_cbcdec_init(&c->data.dec, data_key, key_len);
++	br_aes_ct64_cbcenc_init(&c->tweak, tweak_key, key_len);
++}
++
++static int
++xts_init(const struct ccmode_xts *xts, ccxts_ctx *ctx, size_t key_len,
++    const void *data_key, const void *tweak_key)
++{
++	/* XTS is defined for AES-128 and AES-256. */
++	if (key_len != 16 && key_len != 32) {
++		return -1;
++	}
++	xts->key_sched(xts, ctx, key_len, data_key, tweak_key);
++	return 0;
++}
++
++static int
++xts_set_tweak(const ccxts_ctx *ctx, ccxts_tweak *tweak, const void *iv)
++{
++	const struct xts_ctx *c = (const struct xts_ctx *)ctx;
++	uint8_t zero[AES_BLOCK] = { 0 };
++
++	memcpy(tweak, iv, AES_BLOCK);
++	br_aes_ct64_cbcenc_run(&c->tweak, zero, tweak, AES_BLOCK);
++	return 0;
++}
++
++/* Multiply the tweak by x in GF(2^128), little-endian. */
++static void
++xts_next_tweak(uint8_t *t)
++{
++	uint64_t lo = br_dec64le(t), hi = br_dec64le(t + 8);
++	uint64_t carry = hi >> 63;
++
++	hi = (hi << 1) | (lo >> 63);
++	lo = (lo << 1) ^ (0x87 & (0 - carry));
++	br_enc64le(t, lo);
++	br_enc64le(t + 8, hi);
++}
++
++static void *
++xts_enc(const ccxts_ctx *ctx, ccxts_tweak *tweak, size_t nblocks, const void *in, void *out)
++{
++	const struct xts_ctx *c = (const struct xts_ctx *)ctx;
++	uint8_t *p = out, *t = (uint8_t *)tweak;
++
++	memmove(out, in, nblocks * AES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += AES_BLOCK) {
++		uint8_t zero[AES_BLOCK] = { 0 };
++
++		xor_bytes(p, t, AES_BLOCK);
++		br_aes_ct64_cbcenc_run(&c->data.enc, zero, p, AES_BLOCK);
++		xor_bytes(p, t, AES_BLOCK);
++		xts_next_tweak(t);
++	}
++	return tweak;
++}
++
++static void *
++xts_dec(const ccxts_ctx *ctx, ccxts_tweak *tweak, size_t nblocks, const void *in, void *out)
++{
++	const struct xts_ctx *c = (const struct xts_ctx *)ctx;
++	uint8_t *p = out, *t = (uint8_t *)tweak;
++
++	memmove(out, in, nblocks * AES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += AES_BLOCK) {
++		uint8_t zero[AES_BLOCK] = { 0 };
++
++		xor_bytes(p, t, AES_BLOCK);
++		br_aes_ct64_cbcdec_run(&c->data.dec, zero, p, AES_BLOCK);
++		xor_bytes(p, t, AES_BLOCK);
++		xts_next_tweak(t);
++	}
++	return tweak;
++}
++
++static const struct ccmode_xts aes_xts_encrypt = {
++	.size = sizeof(struct xts_ctx),
++	.tweak_size = AES_BLOCK,
++	.block_size = AES_BLOCK,
++	.init = xts_init,
++	.key_sched = xts_enc_key_sched,
++	.set_tweak = xts_set_tweak,
++	.xts = xts_enc,
++};
++
++static const struct ccmode_xts aes_xts_decrypt = {
++	.size = sizeof(struct xts_ctx),
++	.tweak_size = AES_BLOCK,
++	.block_size = AES_BLOCK,
++	.init = xts_init,
++	.key_sched = xts_dec_key_sched,
++	.set_tweak = xts_set_tweak,
++	.xts = xts_dec,
++};
++
++/* ---- AES-GCM ------------------------------------------------------------ */
++
++enum gcm_state {
++	GCM_NEED_IV = 1,	/* after init or reset */
++	GCM_AAD,		/* IV set; AAD may follow */
++	GCM_TEXT,		/* text started; no more AAD */
++	GCM_DONE,
++};
++
++struct gcm_ctx {
++	br_aes_ct64_ctr_keys key;
++	uint8_t h[16];		/* GHASH key */
++	uint8_t y[16];		/* GHASH accumulator */
++	uint8_t block[16];	/* partial GHASH input */
++	uint8_t j0[16];		/* pre-counter block */
++	uint8_t ks[16];		/* keystream; the last ks_left bytes are unused */
++	uint8_t iv[12];		/* only with ccgcm_init_with_iv */
++	uint32_t cc;		/* next block counter */
++	uint32_t block_len;
++	uint32_t ks_left;
++	uint64_t aad_len;
++	uint64_t text_len;
++	int decrypt;
++	int internal_iv;
++	enum gcm_state state;
++};
++
++static void
++gcm_ghash(struct gcm_ctx *c, const uint8_t *data, size_t len)
++{
++	if (c->block_len > 0) {
++		size_t n = 16 - c->block_len;
++
++		if (n > len) {
++			n = len;
++		}
++		memcpy(c->block + c->block_len, data, n);
++		c->block_len += (uint32_t)n;
++		data += n;
++		len -= n;
++		if (c->block_len < 16) {
++			return;
++		}
++		br_ghash_ctmul64(c->y, c->h, c->block, 16);
++		c->block_len = 0;
++	}
++	br_ghash_ctmul64(c->y, c->h, data, len & ~(size_t)15);
++	c->block_len = (uint32_t)(len & 15);
++	memcpy(c->block, data + (len & ~(size_t)15), c->block_len);
++}
++
++/* Zero-pad to a block boundary. */
++static void
++gcm_ghash_pad(struct gcm_ctx *c)
++{
++	br_ghash_ctmul64(c->y, c->h, c->block, c->block_len);
++	c->block_len = 0;
++}
++
++static void
++gcm_ctr(struct gcm_ctx *c, uint8_t *p, size_t len)
++{
++	size_t n = c->ks_left < len ? c->ks_left : len;
++
++	xor_bytes(p, c->ks + 16 - c->ks_left, n);
++	c->ks_left -= (uint32_t)n;
++	p += n;
++	len -= n;
++
++	n = len & ~(size_t)15;
++	if (n > 0) {
++		c->cc = br_aes_ct64_ctr_run(&c->key, c->j0, c->cc, p, n);
++		p += n;
++		len -= n;
++	}
++	if (len > 0) {
++		memset(c->ks, 0, sizeof(c->ks));
++		c->cc = br_aes_ct64_ctr_run(&c->key, c->j0, c->cc, c->ks, 16);
++		xor_bytes(p, c->ks, len);
++		c->ks_left = 16 - (uint32_t)len;
++	}
++}
++
++static int
++gcm_reset(ccgcm_ctx *ctx)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++
++	memset(c->y, 0, sizeof(c->y));
++	c->block_len = 0;
++	c->ks_left = 0;
++	c->aad_len = 0;
++	c->text_len = 0;
++	c->state = GCM_NEED_IV;
++	return 0;
++}
++
++static int
++gcm_init(const struct ccmode_gcm *gcm, ccgcm_ctx *ctx, size_t key_len, const void *key)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++	uint8_t zero[12] = { 0 };
++
++	memset(c, 0, sizeof(*c));
++	if (!aes_key_ok(key_len)) {
++		return -1;
++	}
++	c->decrypt = gcm->encdec == CCMODE_GCM_DECRYPTOR;
++	br_aes_ct64_ctr_init(&c->key, key, key_len);
++	br_aes_ct64_ctr_run(&c->key, zero, 0, c->h, sizeof(c->h));
++	return gcm_reset(ctx);
++}
++
++static int
++gcm_start(struct gcm_ctx *c, size_t iv_len, const uint8_t *iv)
++{
++	if (c->state != GCM_NEED_IV || iv_len == 0) {
++		return -1;
++	}
++	if (iv_len == 12) {
++		memcpy(c->j0, iv, 12);
++		br_enc32be(c->j0 + 12, 1);
++	} else {
++		uint8_t lens[16] = { 0 };
++
++		br_enc64be(lens + 8, (uint64_t)iv_len * 8);
++		memset(c->j0, 0, sizeof(c->j0));
++		br_ghash_ctmul64(c->j0, c->h, iv, iv_len);
++		br_ghash_ctmul64(c->j0, c->h, lens, sizeof(lens));
++	}
++	c->cc = br_dec32be(c->j0 + 12) + 1;
++	c->state = GCM_AAD;
++	return 0;
++}
++
++static int
++gcm_set_iv(ccgcm_ctx *ctx, size_t iv_len, const void *iv)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++
++	return c->internal_iv ? -1 : gcm_start(c, iv_len, iv);
++}
++
++static int
++gcm_init_with_iv(const struct ccmode_gcm *gcm, ccgcm_ctx *ctx, size_t key_len,
++    const void *key, const void *iv)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++	int rc = gcm->init(gcm, ctx, key_len, key);
++
++	if (rc != 0) {
++		return rc;
++	}
++	c->internal_iv = 1;
++	memcpy(c->iv, iv, sizeof(c->iv));
++	return gcm_start(c, sizeof(c->iv), c->iv);
++}
++
++/* The IV is a 4-byte salt and an 8-byte big-endian counter. */
++static int
++gcm_inc_iv(const struct ccmode_gcm *gcm __unused, ccgcm_ctx *ctx, void *iv)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++
++	if (!c->internal_iv || c->state != GCM_NEED_IV) {
++		return -1;
++	}
++	br_enc64be(c->iv + 4, br_dec64be(c->iv + 4) + 1);
++	memcpy(iv, c->iv, sizeof(c->iv));
++	return gcm_start(c, sizeof(c->iv), c->iv);
++}
++
++static int
++gcm_aad(ccgcm_ctx *ctx, size_t len, const void *in)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++
++	if (c->state != GCM_AAD) {
++		return -1;
++	}
++	gcm_ghash(c, in, len);
++	c->aad_len += len;
++	return 0;
++}
++
++static int
++gcm_update(ccgcm_ctx *ctx, size_t len, const void *in, void *out)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++
++	if (c->state == GCM_AAD) {
++		gcm_ghash_pad(c);
++		c->state = GCM_TEXT;
++	}
++	if (c->state != GCM_TEXT || len > CCGCM_TEXT_MAX_NBYTES - c->text_len) {
++		return -1;
++	}
++	c->text_len += len;
++	if (c->decrypt) {
++		gcm_ghash(c, in, len);
++	}
++	memmove(out, in, len);
++	gcm_ctr(c, out, len);
++	if (!c->decrypt) {
++		gcm_ghash(c, out, len);
++	}
++	return 0;
++}
++
++static int
++gcm_finalize(ccgcm_ctx *ctx, size_t tag_len, void *tag)
++{
++	struct gcm_ctx *c = (struct gcm_ctx *)ctx;
++	uint8_t lens[16];
++	int rc = 0;
++
++	if ((c->state != GCM_AAD && c->state != GCM_TEXT) || tag_len == 0 || tag_len > 16) {
++		return -1;
++	}
++	gcm_ghash_pad(c);
++	br_enc64be(lens, c->aad_len * 8);
++	br_enc64be(lens + 8, c->text_len * 8);
++	br_ghash_ctmul64(c->y, c->h, lens, sizeof(lens));
++	br_aes_ct64_ctr_run(&c->key, c->j0, br_dec32be(c->j0 + 12), c->y, sizeof(c->y));
++	if (c->decrypt) {
++		rc = cc_cmp_safe(tag_len, c->y, tag) ? -1 : 0;
++	}
++	/* Documented behaviour: the computed tag is returned in both directions. */
++	memcpy(tag, c->y, tag_len);
++	c->state = GCM_DONE;
++	return rc;
++}
++
++static const struct ccmode_gcm aes_gcm_encrypt = {
++	.size = sizeof(struct gcm_ctx),
++	.encdec = CCMODE_GCM_ENCRYPTOR,
++	.block_size = 1,
++	.init = gcm_init,
++	.set_iv = gcm_set_iv,
++	.gmac = gcm_aad,
++	.gcm = gcm_update,
++	.finalize = gcm_finalize,
++	.reset = gcm_reset,
++};
++
++static const struct ccmode_gcm aes_gcm_decrypt = {
++	.size = sizeof(struct gcm_ctx),
++	.encdec = CCMODE_GCM_DECRYPTOR,
++	.block_size = 1,
++	.init = gcm_init,
++	.set_iv = gcm_set_iv,
++	.gmac = gcm_aad,
++	.gcm = gcm_update,
++	.finalize = gcm_finalize,
++	.reset = gcm_reset,
++};
++
++/* ---- ChaCha20-Poly1305 (RFC 8439) --------------------------------------- */
++
++/*
++ * The context layout is fixed by corecrypto's public header. ChaCha20 keeps
++ * the key in state[4..11], the counter in state[12] and the nonce in
++ * state[13..15]; "leftover" counts unused keystream bytes in "buffer".
++ */
++static void
++chacha20_xor(ccchacha20_ctx *c, uint8_t *p, size_t len)
++{
++	size_t n = c->leftover < len ? c->leftover : len;
++
++	xor_bytes(p, c->buffer + sizeof(c->buffer) - c->leftover, n);
++	c->leftover -= n;
++	p += n;
++	len -= n;
++
++	n = len & ~(size_t)63;
++	if (n > 0) {
++		c->state[12] = br_chacha20_ct_run(&c->state[4], &c->state[13], c->state[12], p, n);
++		p += n;
++		len -= n;
++	}
++	if (len > 0) {
++		memset(c->buffer, 0, sizeof(c->buffer));
++		c->state[12] = br_chacha20_ct_run(&c->state[4], &c->state[13], c->state[12],
++		    c->buffer, sizeof(c->buffer));
++		xor_bytes(p, c->buffer, len);
++		c->leftover = sizeof(c->buffer) - len;
++	}
++}
++
++/* Poly1305 with 26-bit limbs. */
++static void
++poly1305_init(ccpoly1305_ctx *p, const uint8_t *key)
++{
++	uint32_t t0 = br_dec32le(key), t1 = br_dec32le(key + 4);
++	uint32_t t2 = br_dec32le(key + 8), t3 = br_dec32le(key + 12);
++
++	memset(p, 0, sizeof(*p));
++	p->r0 = t0 & 0x3ffffff;
++	p->r1 = ((t0 >> 26) | (t1 << 6)) & 0x3ffff03;
++	p->r2 = ((t1 >> 20) | (t2 << 12)) & 0x3ffc0ff;
++	p->r3 = ((t2 >> 14) | (t3 << 18)) & 0x3f03fff;
++	p->r4 = (t3 >> 8) & 0x00fffff;
++	p->s1 = p->r1 * 5;
++	p->s2 = p->r2 * 5;
++	p->s3 = p->r3 * 5;
++	p->s4 = p->r4 * 5;
++	memcpy(p->key, key + 16, sizeof(p->key));
++}
++
++static void
++poly1305_block(ccpoly1305_ctx *p, const uint8_t *m)
++{
++	uint32_t t0 = br_dec32le(m), t1 = br_dec32le(m + 4);
++	uint32_t t2 = br_dec32le(m + 8), t3 = br_dec32le(m + 12);
++	uint64_t h0 = p->h0 + (t0 & 0x3ffffff);
++	uint64_t h1 = p->h1 + (((t0 >> 26) | (t1 << 6)) & 0x3ffffff);
++	uint64_t h2 = p->h2 + (((t1 >> 20) | (t2 << 12)) & 0x3ffffff);
++	uint64_t h3 = p->h3 + (((t2 >> 14) | (t3 << 18)) & 0x3ffffff);
++	uint64_t h4 = p->h4 + ((t3 >> 8) | (1u << 24));
++	uint64_t d0, d1, d2, d3, d4;
++
++	d0 = h0 * p->r0 + h1 * p->s4 + h2 * p->s3 + h3 * p->s2 + h4 * p->s1;
++	d1 = h0 * p->r1 + h1 * p->r0 + h2 * p->s4 + h3 * p->s3 + h4 * p->s2;
++	d2 = h0 * p->r2 + h1 * p->r1 + h2 * p->r0 + h3 * p->s4 + h4 * p->s3;
++	d3 = h0 * p->r3 + h1 * p->r2 + h2 * p->r1 + h3 * p->r0 + h4 * p->s4;
++	d4 = h0 * p->r4 + h1 * p->r3 + h2 * p->r2 + h3 * p->r1 + h4 * p->r0;
++
++	d1 += d0 >> 26;
++	d2 += d1 >> 26;
++	d3 += d2 >> 26;
++	d4 += d3 >> 26;
++	d0 = (d0 & 0x3ffffff) + (d4 >> 26) * 5;
++	p->h0 = (uint32_t)d0 & 0x3ffffff;
++	p->h1 = ((uint32_t)d1 & 0x3ffffff) + (uint32_t)(d0 >> 26);
++	p->h2 = (uint32_t)d2 & 0x3ffffff;
++	p->h3 = (uint32_t)d3 & 0x3ffffff;
++	p->h4 = (uint32_t)d4 & 0x3ffffff;
++}
++
++static void
++poly1305_update(ccpoly1305_ctx *p, const uint8_t *data, size_t len)
++{
++	while (len > 0) {
++		size_t n;
++
++		if (p->buf_used == 0 && len >= 16) {
++			poly1305_block(p, data);
++			data += 16;
++			len -= 16;
++			continue;
++		}
++		n = 16 - p->buf_used < len ? 16 - p->buf_used : len;
++		memcpy(p->buf + p->buf_used, data, n);
++		p->buf_used += n;
++		data += n;
++		len -= n;
++		if (p->buf_used == 16) {
++			poly1305_block(p, p->buf);
++			p->buf_used = 0;
++		}
++	}
++}
++
++/* RFC 8439 zero-pads the AAD and the text to 16 bytes, so blocks are whole. */
++static void
++poly1305_pad16(ccpoly1305_ctx *p)
++{
++	static const uint8_t zero[16];
++
++	if (p->buf_used > 0) {
++		poly1305_update(p, zero, 16 - p->buf_used);
++	}
++}
++
++static void
++poly1305_tag(ccpoly1305_ctx *p, uint8_t *tag)
++{
++	uint32_t h[5] = { p->h0, p->h1, p->h2, p->h3, p->h4 };
++	uint32_t g[5], c, mask, w[4];
++	uint64_t f = 0;
++	int i, round;
++
++	/* Two passes leave every limb below 2^26. */
++	for (round = 0; round < 2; round++) {
++		c = 0;
++		for (i = 0; i < 5; i++) {
++			h[i] += c;
++			c = h[i] >> 26;
++			h[i] &= 0x3ffffff;
++		}
++		h[0] += c * 5;
++	}
++	c = h[0] >> 26;
++	h[0] &= 0x3ffffff;
++	h[1] += c;
++
++	/* g = h - (2^130 - 5); use it if that did not borrow. */
++	c = 5;
++	for (i = 0; i < 5; i++) {
++		g[i] = h[i] + c;
++		c = g[i] >> 26;
++		g[i] &= 0x3ffffff;
++	}
++	mask = 0 - c;
++	for (i = 0; i < 5; i++) {
++		h[i] = (h[i] & ~mask) | (g[i] & mask);
++	}
++
++	w[0] = h[0] | (h[1] << 26);
++	w[1] = (h[1] >> 6) | (h[2] << 20);
++	w[2] = (h[2] >> 12) | (h[3] << 14);
++	w[3] = (h[3] >> 18) | (h[4] << 8);
++	for (i = 0; i < 4; i++) {
++		f += (uint64_t)w[i] + br_dec32le(p->key + 4 * i);
++		br_enc32le(tag + 4 * i, (uint32_t)f);
++		f >>= 32;
++	}
++}
++
++static const struct ccchacha20poly1305_info ccp_info;
++
++static const struct ccchacha20poly1305_info *
++ccp_get_info(void)
++{
++	return &ccp_info;
++}
++
++static int
++ccp_reset(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx)
++{
++	ctx->chacha20_ctx.leftover = 0;
++	memset(&ctx->poly1305_ctx, 0, sizeof(ctx->poly1305_ctx));
++	ctx->aad_nbytes = 0;
++	ctx->text_nbytes = 0;
++	ctx->state = CCCHACHA20POLY1305_STATE_SETNONCE;
++	return 0;
++}
++
++static int
++ccp_init(const struct ccchacha20poly1305_info *info, ccchacha20poly1305_ctx *ctx, const uint8_t *key)
++{
++	memset(ctx, 0, sizeof(*ctx));
++	memcpy(&ctx->chacha20_ctx.state[4], key, CCCHACHA20_KEY_NBYTES);
++	return ccp_reset(info, ctx);
++}
++
++static int
++ccp_setnonce(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    const uint8_t *nonce)
++{
++	ccchacha20_ctx *c = &ctx->chacha20_ctx;
++	uint8_t block[64] = { 0 };
++
++	if (ctx->state != CCCHACHA20POLY1305_STATE_SETNONCE) {
++		return -1;
++	}
++	memcpy(&c->state[13], nonce, CCCHACHA20_NONCE_NBYTES);
++	/* Block 0 keys Poly1305; the text starts at block 1. */
++	c->state[12] = br_chacha20_ct_run(&c->state[4], &c->state[13], 0, block, sizeof(block));
++	poly1305_init(&ctx->poly1305_ctx, block);
++	cc_clear(sizeof(block), block);
++	ctx->state = CCCHACHA20POLY1305_STATE_AAD;
++	return 0;
++}
++
++/*
++ * Nothing in the kernel calls this, and corecrypto's public headers do not say
++ * how the nonce advances. Refuse rather than risk reusing a nonce.
++ */
++static int
++ccp_incnonce(const struct ccchacha20poly1305_info *info __unused,
++    ccchacha20poly1305_ctx *ctx __unused, uint8_t *nonce __unused)
++{
++	return -1;
++}
++
++static int
++ccp_aad(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    size_t len, const void *aad)
++{
++	if (ctx->state != CCCHACHA20POLY1305_STATE_AAD) {
++		return -1;
++	}
++	poly1305_update(&ctx->poly1305_ctx, aad, len);
++	ctx->aad_nbytes += len;
++	return 0;
++}
++
++/* Enter the encrypt or decrypt phase, or stay in it. */
++static int
++ccp_text(ccchacha20poly1305_ctx *ctx, uint8_t state, size_t len)
++{
++	if (ctx->state == CCCHACHA20POLY1305_STATE_AAD) {
++		poly1305_pad16(&ctx->poly1305_ctx);
++		ctx->state = state;
++	}
++	if (ctx->state != state || len > CCCHACHA20POLY1305_TEXT_MAX_NBYTES - ctx->text_nbytes) {
++		return -1;
++	}
++	ctx->text_nbytes += len;
++	return 0;
++}
++
++static int
++ccp_encrypt(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    size_t len, const void *in, void *out)
++{
++	if (ccp_text(ctx, CCCHACHA20POLY1305_STATE_ENCRYPT, len) != 0) {
++		return -1;
++	}
++	memmove(out, in, len);
++	chacha20_xor(&ctx->chacha20_ctx, out, len);
++	poly1305_update(&ctx->poly1305_ctx, out, len);
++	return 0;
++}
++
++static int
++ccp_decrypt(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    size_t len, const void *in, void *out)
++{
++	if (ccp_text(ctx, CCCHACHA20POLY1305_STATE_DECRYPT, len) != 0) {
++		return -1;
++	}
++	poly1305_update(&ctx->poly1305_ctx, in, len);
++	memmove(out, in, len);
++	chacha20_xor(&ctx->chacha20_ctx, out, len);
++	return 0;
++}
++
++static int
++ccp_finish(ccchacha20poly1305_ctx *ctx, uint8_t state, uint8_t *tag)
++{
++	uint8_t lens[16];
++
++	if (ccp_text(ctx, state, 0) != 0) {
++		return -1;
++	}
++	poly1305_pad16(&ctx->poly1305_ctx);
++	br_enc64le(lens, ctx->aad_nbytes);
++	br_enc64le(lens + 8, ctx->text_nbytes);
++	poly1305_update(&ctx->poly1305_ctx, lens, sizeof(lens));
++	poly1305_tag(&ctx->poly1305_ctx, tag);
++	ctx->state = CCCHACHA20POLY1305_STATE_FINAL;
++	return 0;
++}
++
++static int
++ccp_finalize(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    uint8_t *tag)
++{
++	return ccp_finish(ctx, CCCHACHA20POLY1305_STATE_ENCRYPT, tag);
++}
++
++static int
++ccp_verify(const struct ccchacha20poly1305_info *info __unused, ccchacha20poly1305_ctx *ctx,
++    const uint8_t *tag)
++{
++	uint8_t computed[CCPOLY1305_TAG_NBYTES];
++
++	if (ccp_finish(ctx, CCCHACHA20POLY1305_STATE_DECRYPT, computed) != 0) {
++		return -1;
++	}
++	return cc_cmp_safe(sizeof(computed), computed, tag) ? -1 : 0;
++}
++
++static const struct ccchacha20poly1305_fns ccp_fns = {
++	.info = ccp_get_info,
++	.init = ccp_init,
++	.reset = ccp_reset,
++	.setnonce = ccp_setnonce,
++	.incnonce = ccp_incnonce,
++	.aad = ccp_aad,
++	.encrypt = ccp_encrypt,
++	.finalize = ccp_finalize,
++	.decrypt = ccp_decrypt,
++	.verify = ccp_verify,
++};
++
++/* ---- DES and triple DES ------------------------------------------------- */
++
++/*
++ * Single-DES callers reserve less than BearSSL's context, which always has
++ * room for three keys, so keep only the subkeys in use.
++ */
++struct des_ctx {
++	uint32_t rounds;
++	uint32_t skey[32];
++};
++
++struct des3_ctx {
++	uint32_t rounds;
++	uint32_t skey[96];
++};
++
++static int
++des_ecb_enc_init(const struct ccmode_ecb *ecb __unused, ccecb_ctx *ctx, size_t key_len, const void *key)
++{
++	struct des_ctx *c = (struct des_ctx *)ctx;
++	br_des_ct_cbcenc_keys k;
++
++	if (key_len != CCDES_KEY_SIZE) {
++		return -1;
++	}
++	br_des_ct_cbcenc_init(&k, key, key_len);
++	c->rounds = k.num_rounds;
++	memcpy(c->skey, k.skey, sizeof(c->skey));
++	cc_clear(sizeof(k), &k);
++	return 0;
++}
++
++static int
++des_ecb_dec_init(const struct ccmode_ecb *ecb __unused, ccecb_ctx *ctx, size_t key_len, const void *key)
++{
++	struct des_ctx *c = (struct des_ctx *)ctx;
++	br_des_ct_cbcdec_keys k;
++
++	if (key_len != CCDES_KEY_SIZE) {
++		return -1;
++	}
++	br_des_ct_cbcdec_init(&k, key, key_len);
++	c->rounds = k.num_rounds;
++	memcpy(c->skey, k.skey, sizeof(c->skey));
++	cc_clear(sizeof(k), &k);
++	return 0;
++}
++
++static int
++des3_enc_init(void *ctx, size_t key_len, const void *key)
++{
++	struct des3_ctx *c = ctx;
++	br_des_ct_cbcenc_keys k;
++
++	if (key_len != 2 * CCDES_KEY_SIZE && key_len != 3 * CCDES_KEY_SIZE) {
++		return -1;
++	}
++	br_des_ct_cbcenc_init(&k, key, key_len);
++	c->rounds = k.num_rounds;
++	memcpy(c->skey, k.skey, sizeof(c->skey));
++	cc_clear(sizeof(k), &k);
++	return 0;
++}
++
++static int
++des3_dec_init(void *ctx, size_t key_len, const void *key)
++{
++	struct des3_ctx *c = ctx;
++	br_des_ct_cbcdec_keys k;
++
++	if (key_len != 2 * CCDES_KEY_SIZE && key_len != 3 * CCDES_KEY_SIZE) {
++		return -1;
++	}
++	br_des_ct_cbcdec_init(&k, key, key_len);
++	c->rounds = k.num_rounds;
++	memcpy(c->skey, k.skey, sizeof(c->skey));
++	cc_clear(sizeof(k), &k);
++	return 0;
++}
++
++/*
++ * One block with the given subkeys. The subkey order alone selects encryption
++ * or decryption, so CBC encryption with a zero IV is the raw block cipher.
++ */
++static void
++des_block(uint32_t rounds, const uint32_t *skey, uint8_t *block)
++{
++	br_des_ct_cbcenc_keys k;
++	uint8_t zero[DES_BLOCK] = { 0 };
++
++	k.num_rounds = rounds;
++	memcpy(k.skey, skey, rounds * 32 * sizeof(uint32_t));
++	br_des_ct_cbcenc_run(&k, zero, block, DES_BLOCK);
++	cc_clear(sizeof(k), &k);
++}
++
++static int
++des_ecb(const ccecb_ctx *ctx, size_t nblocks, const void *in, void *out)
++{
++	const struct des_ctx *c = (const struct des_ctx *)ctx;
++	uint8_t *p = out;
++
++	memmove(out, in, nblocks * DES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += DES_BLOCK) {
++		des_block(c->rounds, c->skey, p);
++	}
++	return 0;
++}
++
++static int
++des3_ecb_enc_init(const struct ccmode_ecb *ecb __unused, ccecb_ctx *ctx, size_t key_len, const void *key)
++{
++	return des3_enc_init(ctx, key_len, key);
++}
++
++static int
++des3_ecb_dec_init(const struct ccmode_ecb *ecb __unused, ccecb_ctx *ctx, size_t key_len, const void *key)
++{
++	return des3_dec_init(ctx, key_len, key);
++}
++
++static int
++des3_ecb(const ccecb_ctx *ctx, size_t nblocks, const void *in, void *out)
++{
++	const struct des3_ctx *c = (const struct des3_ctx *)ctx;
++	uint8_t *p = out;
++
++	memmove(out, in, nblocks * DES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += DES_BLOCK) {
++		des_block(c->rounds, c->skey, p);
++	}
++	return 0;
++}
++
++static int
++des3_cbc_enc_init(const struct ccmode_cbc *cbc __unused, cccbc_ctx *ctx, size_t key_len, const void *key)
++{
++	return des3_enc_init(ctx, key_len, key);
++}
++
++static int
++des3_cbc_dec_init(const struct ccmode_cbc *cbc __unused, cccbc_ctx *ctx, size_t key_len, const void *key)
++{
++	return des3_dec_init(ctx, key_len, key);
++}
++
++static int
++des3_cbc_enc(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *in, void *out)
++{
++	const struct des3_ctx *c = (const struct des3_ctx *)ctx;
++	uint8_t *p = out, *ivp = (uint8_t *)iv;
++
++	memmove(out, in, nblocks * DES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += DES_BLOCK) {
++		xor_bytes(p, ivp, DES_BLOCK);
++		des_block(c->rounds, c->skey, p);
++		memcpy(ivp, p, DES_BLOCK);
++	}
++	return 0;
++}
++
++static int
++des3_cbc_dec(const cccbc_ctx *ctx, cccbc_iv *iv, size_t nblocks, const void *in, void *out)
++{
++	const struct des3_ctx *c = (const struct des3_ctx *)ctx;
++	uint8_t *p = out, *ivp = (uint8_t *)iv;
++
++	memmove(out, in, nblocks * DES_BLOCK);
++	for (; nblocks > 0; nblocks--, p += DES_BLOCK) {
++		uint8_t next[DES_BLOCK];
++
++		memcpy(next, p, DES_BLOCK);
++		des_block(c->rounds, c->skey, p);
++		xor_bytes(p, ivp, DES_BLOCK);
++		memcpy(ivp, next, DES_BLOCK);
++	}
++	return 0;
++}
++
++static const struct ccmode_ecb des_ecb_encrypt_mode = {
++	.size = sizeof(struct des_ctx), .block_size = DES_BLOCK,
++	.init = des_ecb_enc_init, .ecb = des_ecb,
++};
++static const struct ccmode_ecb des_ecb_decrypt_mode = {
++	.size = sizeof(struct des_ctx), .block_size = DES_BLOCK,
++	.init = des_ecb_dec_init, .ecb = des_ecb,
++};
++static const struct ccmode_ecb des3_ecb_encrypt_mode = {
++	.size = sizeof(struct des3_ctx), .block_size = DES_BLOCK,
++	.init = des3_ecb_enc_init, .ecb = des3_ecb,
++};
++static const struct ccmode_ecb des3_ecb_decrypt_mode = {
++	.size = sizeof(struct des3_ctx), .block_size = DES_BLOCK,
++	.init = des3_ecb_dec_init, .ecb = des3_ecb,
++};
++static const struct ccmode_cbc des3_cbc_encrypt_mode = {
++	.size = sizeof(struct des3_ctx), .block_size = DES_BLOCK,
++	.init = des3_cbc_enc_init, .cbc = des3_cbc_enc,
++};
++static const struct ccmode_cbc des3_cbc_decrypt_mode = {
++	.size = sizeof(struct des3_ctx), .block_size = DES_BLOCK,
++	.init = des3_cbc_dec_init, .cbc = des3_cbc_dec,
++};
++
++/* The 4 weak and 12 semi-weak keys, compared without their parity bits. */
++static int
++des_key_is_weak(void *key, unsigned long length)
++{
++	static const uint8_t weak[16][8] = {
++		{ 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01 },
++		{ 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe },
++		{ 0xe0, 0xe0, 0xe0, 0xe0, 0xf1, 0xf1, 0xf1, 0xf1 },
++		{ 0x1f, 0x1f, 0x1f, 0x1f, 0x0e, 0x0e, 0x0e, 0x0e },
++		{ 0x01, 0x1f, 0x01, 0x1f, 0x01, 0x0e, 0x01, 0x0e },
++		{ 0x1f, 0x01, 0x1f, 0x01, 0x0e, 0x01, 0x0e, 0x01 },
++		{ 0x01, 0xe0, 0x01, 0xe0, 0x01, 0xf1, 0x01, 0xf1 },
++		{ 0xe0, 0x01, 0xe0, 0x01, 0xf1, 0x01, 0xf1, 0x01 },
++		{ 0x01, 0xfe, 0x01, 0xfe, 0x01, 0xfe, 0x01, 0xfe },
++		{ 0xfe, 0x01, 0xfe, 0x01, 0xfe, 0x01, 0xfe, 0x01 },
++		{ 0x1f, 0xe0, 0x1f, 0xe0, 0x0e, 0xf1, 0x0e, 0xf1 },
++		{ 0xe0, 0x1f, 0xe0, 0x1f, 0xf1, 0x0e, 0xf1, 0x0e },
++		{ 0x1f, 0xfe, 0x1f, 0xfe, 0x0e, 0xfe, 0x0e, 0xfe },
++		{ 0xfe, 0x1f, 0xfe, 0x1f, 0xfe, 0x0e, 0xfe, 0x0e },
++		{ 0xe0, 0xfe, 0xe0, 0xfe, 0xf1, 0xfe, 0xf1, 0xfe },
++		{ 0xfe, 0xe0, 0xfe, 0xe0, 0xfe, 0xf1, 0xfe, 0xf1 },
++	};
++	const uint8_t *k = key;
++	int found = 0;
++
++	if (length != CCDES_KEY_SIZE) {
++		return 1;
++	}
++	for (int i = 0; i < 16; i++) {
++		uint8_t diff = 0;
++
++		for (int j = 0; j < 8; j++) {
++			diff |= (k[j] ^ weak[i][j]) & 0xfe;
++		}
++		found |= diff == 0;
++	}
++	return found;
++}
++
++static void
++des_key_set_odd_parity(void *key, unsigned long length)
++{
++	uint8_t *k = key;
++
++	for (unsigned long i = 0; i < length; i++) {
++		uint8_t b = k[i] & 0xfe, p = b;
++
++		p ^= p >> 4;
++		p ^= p >> 2;
++		p ^= p >> 1;
++		k[i] = b | (~p & 1);
++	}
++}
++
++/* ---- CBC ciphertext stealing (CS3, used by Kerberos: RFC 3962) ----------- */
++
++/*
++ * The last two ciphertext blocks are always swapped and the final one is cut
++ * to the length of the last plaintext block.
++ */
++static size_t
++cts3_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *key, cccbc_iv *iv, size_t len,
++    const void *in, void *out)
++{
++	size_t bs = cbc->block_size, tail, head;
++	uint8_t prev[16] CC_ALIGNED(16), last[16] CC_ALIGNED(16) = { 0 };
++
++	if (len < bs || bs > sizeof(prev)) {
++		return 0;
++	}
++	if (len == bs) {
++		cbc->cbc(key, iv, 1, in, out);
++		return len;
++	}
++	tail = len % bs ? len % bs : bs;
++	head = len - tail - bs;
++	memcpy(prev, (const uint8_t *)in + head, bs);
++	memcpy(last, (const uint8_t *)in + head + bs, tail);
++	cbc->cbc(key, iv, head / bs, in, out);
++	cbc->cbc(key, iv, 1, prev, prev);
++	cbc->cbc(key, iv, 1, last, last);
++	memcpy((uint8_t *)out + head, last, bs);
++	memcpy((uint8_t *)out + head + bs, prev, tail);
++	return len;
++}
++
++static size_t
++cts3_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *key, cccbc_iv *iv, size_t len,
++    const void *in, void *out)
++{
++	size_t bs = cbc->block_size, tail, head;
++	uint8_t last[16] CC_ALIGNED(16), prev[16] CC_ALIGNED(16);
++	uint8_t zero[16] CC_ALIGNED(16) = { 0 };
++
++	if (len < bs || bs > sizeof(prev)) {
++		return 0;
++	}
++	if (len == bs) {
++		cbc->cbc(key, iv, 1, in, out);
++		return len;
++	}
++	tail = len % bs ? len % bs : bs;
++	head = len - tail - bs;
++	memcpy(last, (const uint8_t *)in + head, bs);
++	memcpy(prev, (const uint8_t *)in + head + bs, tail);
++	cbc->cbc(key, iv, head / bs, in, out);
++
++	/* D(last) = padded plaintext ^ prev; the padding reveals prev's tail. */
++	cbc->cbc(key, (cccbc_iv *)zero, 1, last, last);
++	memcpy(prev + tail, last + tail, bs - tail);
++	xor_bytes(last, prev, bs);
++	cbc->cbc(key, iv, 1, prev, prev);
++	memcpy((uint8_t *)out + head, prev, bs);
++	memcpy((uint8_t *)out + head + bs, last, tail);
++	return len;
++}
++
++/* ---- Random numbers ----------------------------------------------------- */
++
++static int
++rng_generate(struct ccrng_state *rng __unused, size_t len, void *out)
++{
++	uint8_t *p = out;
++
++	while (len > 0) {
++		unsigned int n = len > 4096 ? 4096 : (unsigned int)len;
++
++		read_random(p, n);
++		p += n;
++		len -= n;
++	}
++	return 0;
++}
++
++static struct ccrng_state kernel_rng = { .generate = rng_generate };
++
++static struct ccrng_state *
++rng_get(int *error)
++{
++	if (error != NULL) {
++		*error = 0;
++	}
++	return &kernel_rng;
++}
++
++/* ---- RSA PKCS#1 v1.5 verification --------------------------------------- */
++
++/*
++ * Callers only pass the key back to the function below, so the area after the
++ * public header holds the big-endian modulus and exponent instead of
++ * corecrypto's precomputed values. The caller sets pb_n to the capacity; the
++ * area is 3 * pb_n + 1 units long.
++ */
++struct rsa_pub {
++	size_t mod_len;
++	size_t exp_len;
++	uint8_t bytes[];	/* modulus, then exponent */
++};
++
++static int
++rsa_make_public(ccrsa_pub_ctx_t key, size_t exp_len, const uint8_t *exp,
++    size_t mod_len, const uint8_t *mod)
++{
++	struct rsa_pub *pub = (struct rsa_pub *)key->pb_ccn;
++	size_t room = (3 * key->pb_n + 1) * sizeof(cc_unit);
++
++	while (mod_len > 0 && *mod == 0) {
++		mod++;
++		mod_len--;
++	}
++	while (exp_len > 0 && *exp == 0) {
++		exp++;
++		exp_len--;
++	}
++	if (mod_len == 0 || exp_len == 0 || (mod[mod_len - 1] & 1) == 0 ||
++	    mod_len > BR_MAX_RSA_SIZE / 8 || exp_len > mod_len ||
++	    sizeof(*pub) + mod_len + exp_len > room) {
++		return -1;
++	}
++	pub->mod_len = mod_len;
++	pub->exp_len = exp_len;
++	memcpy(pub->bytes, mod, mod_len);
++	memcpy(pub->bytes + mod_len, exp, exp_len);
++	return 0;
++}
++
++static int
++rsa_verify(ccrsa_pub_ctx_t key, const uint8_t *oid, size_t digest_len, const uint8_t *digest,
++    size_t sig_len, const uint8_t *sig, bool *valid)
++{
++	struct rsa_pub *pub = (struct rsa_pub *)key->pb_ccn;
++	br_rsa_public_key pk = {
++		.n = pub->bytes, .nlen = pub->mod_len,
++		.e = pub->bytes + pub->mod_len, .elen = pub->exp_len,
++	};
++	uint8_t signed_digest[64];
++
++	*valid = false;
++	if (digest_len == 0 || digest_len > sizeof(signed_digest)) {
++		return -1;
++	}
++	/* BearSSL's OIDs start at the length byte, after the 0x06 tag. */
++	if (br_rsa_i31_pkcs1_vrfy(sig, sig_len, oid ? oid + 1 : NULL, digest_len, &pk,
++	    signed_digest) == 1) {
++		*valid = cc_cmp_safe(digest_len, signed_digest, digest) == 0;
++	}
++	return 0;
++}
++
++/* ---- Registration ------------------------------------------------------- */
++
++/*
++ * Left NULL because no kernel source uses them: AES-ECB and AES-CTR, DES-CBC,
++ * RC4, Blowfish, CAST and XTS padding.
++ */
++static const struct crypto_functions bearssl_functions = {
++	.ccdigest_init_fn = ccdigest_init,
++	.ccdigest_update_fn = ccdigest_update,
++	.ccdigest_final_fn = digest_final,
++	.ccdigest_fn = digest_oneshot,
++	.ccmd5_di = &md5_di,
++	.ccsha1_di = &ccsha1_eay_di,
++	.ccsha256_di = &ccsha256_ltc_di,
++	.ccsha384_di = &sha384_di,
++	.ccsha512_di = &sha512_di,
++
++	.cchmac_init_fn = cchmac_init,
++	.cchmac_update_fn = cchmac_update,
++	.cchmac_final_fn = cchmac_final,
++	.cchmac_fn = cchmac,
++
++	.ccaes_cbc_encrypt = &aes_cbc_encrypt,
++	.ccaes_cbc_decrypt = &aes_cbc_decrypt,
++	.ccaes_xts_encrypt = &aes_xts_encrypt,
++	.ccaes_xts_decrypt = &aes_xts_decrypt,
++	.ccaes_gcm_encrypt = &aes_gcm_encrypt,
++	.ccaes_gcm_decrypt = &aes_gcm_decrypt,
++	.ccgcm_init_with_iv_fn = gcm_init_with_iv,
++	.ccgcm_inc_iv_fn = gcm_inc_iv,
++
++	.ccchacha20poly1305_fns = &ccp_fns,
++
++	.ccdes_ecb_encrypt = &des_ecb_encrypt_mode,
++	.ccdes_ecb_decrypt = &des_ecb_decrypt_mode,
++	.cctdes_ecb_encrypt = &des3_ecb_encrypt_mode,
++	.cctdes_ecb_decrypt = &des3_ecb_decrypt_mode,
++	.cctdes_cbc_encrypt = &des3_cbc_encrypt_mode,
++	.cctdes_cbc_decrypt = &des3_cbc_decrypt_mode,
++	.ccdes_key_is_weak_fn = des_key_is_weak,
++	.ccdes_key_set_odd_parity_fn = des_key_set_odd_parity,
++
++	.ccpad_cts3_encrypt_fn = cts3_encrypt,
++	.ccpad_cts3_decrypt_fn = cts3_decrypt,
++
++	.ccrng_fn = rng_get,
++
++	.ccrsa_make_pub_fn = rsa_make_public,
++	.ccrsa_verify_pkcs1v15_fn = rsa_verify,
++};
++
++void
++bearssl_crypto_register(void)
++{
++	/* Fails harmlessly if a real corecrypto kext registered first. */
++	(void)register_crypto_functions((crypto_functions_t)&bearssl_functions);
++}
