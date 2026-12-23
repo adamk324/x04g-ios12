@@ -193,6 +193,41 @@ ld.lld --image-base=0 -Ttext=0x40200000 -e 0 -o out/stub.elf out/stub.o
 llvm-objcopy -O binary -j .text out/stub.elf tools/stub/stub_virt.bin
 ```
 
+The clock's own shim, `tools/stub/stub_x04g.S` (used by `tools/mk_x04g_boot.py`):
+
+```
+clang --target=aarch64-none-elf -c tools/stub/stub_x04g.S -o out/stub.o
+ld.lld --image-base=0 -Ttext=0x40080000 -e 0 -o out/stub.elf out/stub.o
+llvm-objcopy -O binary -j .text out/stub.elf tools/stub/stub_x04g.bin
+```
+
+### 6.7 The X04G RAM-boot image (`tools/mk_x04g_boot.py`)
+
+The clock's LK, on the 64N2 path, gunzips the boot image's kernel to
+`0x40080000` and jumps there in AArch64. So the tool builds one blob:
+
+```
+0x40080000  shim (stub_x04g.bin): paint the panel, drop to EL1, x0 = boot_args
+0x40200000  XNU Mach-O (phys_base), then HFS+ RAM disk (md0), ADT, boot_args
+```
+
+The ADT describes the clock: GIC-400 GICD `0x10310000` / GICC `0x1032f000`
+(from `mt8516.dtsi`), UART `0x11005000`, framebuffer `0x7f2c0000` 480x800
+a8r8g8b8 (measured over ADB). XNU-managed RAM is capped at `0x54000000`, below
+`persistent_ram`/ATF, so the firmware's RAM is untouched; the framebuffer sits
+above it. The blob is gzip'd and wrapped in a header v2 boot image cloned from
+the stock `boot.img` (its DTB section reused, `bootopt=...,64N2`, kernel address
+`0x40080000`), which the stock LK accepts for `fastboot boot`.
+
+**Tested (QEMU):** the identical single-blob + shim handoff -- shim prepended,
+started by the loader at the blob's address -- boots to `init` (all 16 file
+checks, pthread) with QEMU's addresses. The boot image parses, its gzip
+round-trips, and nothing lands in firmware RAM.
+
+**Untested (needs the clock):** whether LK's 64N2 path hands our shim control at
+EL2 as assumed; the GIC base and the physical-timer IRQ 30 (stock Linux used the
+virtual timer, 27); the framebuffer address. These only resolve on the device.
+
 ## 7. Kernel patches (patches/xnu-4903/, applied in order)
 
 | Patch | File(s) | Why |
@@ -377,21 +412,32 @@ No known crash or hang in QEMU. Nothing has run on the clock.
 The clock is the target, so work goes to its hardware. QEMU stays a test
 harness: no drivers for devices the clock does not have.
 
-1. Rehearse a restore (section 14). The backup exists: read over ADB on
-   2026-12-23 while the clock ran an Android 16 GSI, kept outside this
-   repository. Both eMMC boot areas and every partition except `userdata`
-   match SHA-256 sums made on the clock; `userdata` was copied while in use.
-   Restoring needs BootROM mode, which has not been tried on this clock.
-   Read the clock's storage one stream at a time: it restarted, apparently from
-   a power loss, during three parallel reads over USB.
-2. Build the LK shim and boot the kernel on the clock from RAM with
-   `fastboot boot`, following the safety rules in section 14. The HFS+ test
-   root works as a RAM disk, so no storage driver is needed yet:
+1. **Done.** Backup made and restore rehearsed (2026-12-23). The whole eMMC
+   was read over ADB while the clock ran an Android 16 GSI (kept outside this
+   repo at `E:\X04G_BACKUP\2026-12-23-android16`); every partition except
+   `userdata` matches SHA-256 sums made on the clock. BootROM (download) mode
+   then read `lk`/`recovery` byte-exact, and `recovery` was written back and
+   read again identical -- so the backup is restorable. mtkclient needs the raw
+   USB path (no `--serialport`) and a Windows reboot after installing UsbDk.
+   Read one stream at a time: the clock restarted (power loss) during three
+   parallel ADB reads.
+2. **Boot the kernel on the clock from RAM**, following the safety rules in
+   section 14. The image builder and shim now exist (`tools/mk_x04g_boot.py`,
+   `tools/stub/stub_x04g.S`); the HFS+ test root is a RAM disk, so no storage
+   driver is needed yet:
 
    ```
-   gh release download xnu-4903-builds -D out --clobber -p "hfs-test*.img"
-   python tools/set_init.py --image out/hfs-test.img --init out/init.macho --out out/hfs-root.img
+   python tools/mk_x04g_boot.py \
+       --stock E:/X04G_BACKUP/2026-12-23-android16/partitions/boot.bin \
+       --out out/x04g-xnu.img
+   fastboot boot out/x04g-xnu.img        # RAM boot, writes nothing
    ```
+
+   The screen should flash green (the shim ran) then show the XNU boot log,
+   ending at `init: hello from user space`. A black screen means the shim did
+   not reach the framebuffer; a frozen green screen means the shim ran but XNU
+   did not (most likely the physical timer IRQ 30 or the GIC base). See the
+   x04g boot image notes below.
 
 3. Write a driver for the clock's eMMC (MSDC0, `0x11120000`), read-only at
    first. The pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM, so
