@@ -377,8 +377,13 @@ No known crash or hang in QEMU. Nothing has run on the clock.
 The clock is the target, so work goes to its hardware. QEMU stays a test
 harness: no drivers for devices the clock does not have.
 
-1. Back up the clock completely and rehearse a restore (section 14). Read the
-   framebuffer address and pixel format from the stock firmware.
+1. Rehearse a restore (section 14). The backup exists: read over ADB on
+   2026-12-23 while the clock ran an Android 16 GSI, kept outside this
+   repository. Both eMMC boot areas and every partition except `userdata`
+   match SHA-256 sums made on the clock; `userdata` was copied while in use.
+   Restoring needs BootROM mode, which has not been tried on this clock.
+   Read the clock's storage one stream at a time: it restarted, apparently from
+   a power loss, during three parallel reads over USB.
 2. Build the LK shim and boot the kernel on the clock from RAM with
    `fastboot boot`, following the safety rules in section 14. The HFS+ test
    root works as a RAM disk, so no storage driver is needed yet:
@@ -443,7 +448,8 @@ Known crypto limits:
 - That the clock's panel shows the log upright. It is mounted rotated by 270
   degrees and XNU's text console does not rotate, so expect sideways text.
 - That the clock's secure firmware leaves interrupts to the normal world as
-  `stub_virt.S` does, and that LK leaves the framebuffer at `0x7f1c0000`.
+  `stub_virt.S` does. Stock Linux uses the virtual timer (interrupt 27); XNU
+  uses the physical one (30), which has not been seen working on the clock.
 - HFS+ beyond those checks: journal replay after a crash, volumes over 16 MiB,
   fragmented or compressed files, extended attributes, several users at once.
   No `fsck` has been run on a volume this kernel wrote to.
@@ -451,9 +457,10 @@ Known crypto limits:
   some of them there; the full comparison ran as an x86-64 build.
 - Most of the pthread code (0017, 0018). Registering, creating and ending one
   thread works; mutexes, condition variables and workqueues are untested.
-- That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
-  a8r8g8b8 (from the device tree only; must be verified against the backup
-  and stock LK).
+- That the X04G framebuffer has a stride of 480×4 and is a8r8g8b8 (from the
+  device tree only). Its address is measured: `0x7f2c0000`, 7 MiB, from the
+  bootloader's `atag,videolfb` on the clock. The upstream device tree's
+  `0x7f1c0000` is wrong.
 - That the pruned 3.3 GiB root leaves a usable data volume.
 - That these XNU patches will behave on real MT8167 hardware.
 - The exact MT8167 variant (`MT8167A` is a teardown claim).
@@ -463,8 +470,8 @@ Known crypto limits:
 
 ## 14. Safety
 
-- Clock boot work must start with a full verified mtkclient backup (all GPT
-  partitions plus eMMC boot1) and a rehearsed restore.
+- Clock boot work must start with a full verified backup (all GPT partitions
+  plus eMMC boot1) and a rehearsed restore through mtkclient.
 - Use `fastboot boot` RAM boots first; keep stock `boot`/`recovery`.
 - Never write LK, preloader or TEE without a verified backup and recovery
   path.
