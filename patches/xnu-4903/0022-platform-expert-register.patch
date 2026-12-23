@@ -1,0 +1,42 @@
+diff --git a/iokit/Kernel/X04GPlatformExpert.cpp b/iokit/Kernel/X04GPlatformExpert.cpp
+index 6804157..ab0154f 100644
+--- a/iokit/Kernel/X04GPlatformExpert.cpp
++++ b/iokit/Kernel/X04GPlatformExpert.cpp
+@@ -56,6 +56,16 @@ X04GPlatformExpert::start(IOService *provider)
+ 	 */
+ 	ml_init_max_cpus(1);
+ 
++	/*
++	 * There is no RTC driver. Say so at once: IOKitInitializeTime() would
++	 * otherwise wait 30 seconds for one. Either way the calendar starts at
++	 * zero, because getGMTTimeOfDay() is not overridden.
++	 */
++	publishResource("IORTC");
++
++	/* IOSecureBSDRoot() looks the platform expert up and asserts it exists. */
++	registerService();
++
+ 	IOLog("X04GPlatformExpert: started\n");
+ 	return true;
+ }
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index a801c96..6a4e632 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -38,6 +38,16 @@ const char * gIOKernelConfigTables =
+ "     'IOClass'         = X04GPlatformExpert;"
+ "     'IOProviderClass' = IOPlatformExpertDevice;"
+ "     'IOProbeScore'    = 0:32;"
++"   },"
++	/*
++	 * IOKit records which resources have been matched only if something
++	 * matches on IOResources. No driver here does, and IOFindBSDRoot() waits
++	 * 30 seconds for the IOBSD record, so attach a plain IOService.
++	 */
++"   {"
++"     'IOClass'         = IOService;"
++"     'IOProviderClass' = IOResources;"
++"     'IOMatchCategory' = X04GResources;"
+ "   }"
+ ")";
+ 
