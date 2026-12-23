@@ -1,5 +1,5 @@
 /*
- * First user process for bring-up, served as /sbin/launchd by mockfs.
+ * First user process for bring-up: /sbin/launchd on mockfs or HFS+.
  *
  * Freestanding: raw XNU system calls, no libSystem and no writable data
  * segment. tools/mk_init.py compiles it and wraps it in a static Mach-O.
@@ -9,12 +9,24 @@ typedef unsigned long u64;
 typedef unsigned int u32;
 
 enum {
-	SYS_write = 4, SYS_open = 5, SYS_getpid = 20, SYS_select = 93,
+	SYS_read = 3, SYS_write = 4, SYS_open = 5, SYS_close = 6, SYS_unlink = 10,
+	SYS_getpid = 20, SYS_readlink = 58, SYS_select = 93, SYS_fsync = 95,
+	SYS_mkdir = 136, SYS_rmdir = 137, SYS_mount = 167,
 	SYS_bsdthread_create = 360, SYS_bsdthread_terminate = 361,
 	SYS_bsdthread_register = 366, SYS_thread_selfid = 372,
 };
 
 #define PTHREAD_START_CUSTOM 0x01000000
+
+#define O_RDONLY	0x0000
+#define O_RDWR		0x0002
+#define O_CREAT		0x0200
+#define O_TRUNC		0x0400
+#define MNT_UPDATE	0x00010000
+
+/* Must match tools/mk_hfs_image.sh. */
+#define BIG_SIZE	(1024 * 1024 + 123)
+#define MANY_FILES	300
 
 /* Returns the result, or -errno: XNU reports errors in the carry flag. */
 static long
@@ -77,6 +89,177 @@ sleep_seconds(long s)
 	sys(SYS_select, 0, 0, 0, 0, (u64)tv, 0, 0);
 }
 
+/* One line per check; returns 1 if it passed. */
+static int
+check(long fd, const char *what, long ok)
+{
+	print(fd, ok ? "init: ok   " : "init: FAIL ");
+	print(fd, what);
+	print(fd, "\n");
+	return ok != 0;
+}
+
+static long
+open_file(const char *path, long flags)
+{
+	return sys(SYS_open, (u64)path, (u64)flags, 0644, 0, 0, 0, 0);
+}
+
+/* Reads until the buffer is full or the file ends. */
+static long
+read_all(long f, char *buf, long size)
+{
+	long got = 0;
+
+	while (got < size) {
+		long n = sys(SYS_read, (u64)f, (u64)(buf + got), (u64)(size - got), 0, 0, 0, 0);
+
+		if (n < 0) {
+			return n;
+		}
+		if (n == 0) {
+			break;
+		}
+		got += n;
+	}
+	return got;
+}
+
+static int
+file_is(const char *path, const char *want, long len)
+{
+	char buf[128];
+	long f = open_file(path, O_RDONLY);
+	long n;
+
+	if (f < 0) {
+		return 0;
+	}
+	n = read_all(f, buf, sizeof(buf));
+	sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
+	if (n != len) {
+		return 0;
+	}
+	for (long i = 0; i < len; i++) {
+		if (buf[i] != want[i]) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static char
+pattern(long i)
+{
+	return (char)(i * 7 + (i >> 8) + (i >> 16));
+}
+
+static int
+pattern_file_ok(const char *path, long size)
+{
+	char buf[4000];		/* deliberately not a multiple of the block size */
+	long f = open_file(path, O_RDONLY);
+	long at = 0, n;
+
+	if (f < 0) {
+		return 0;
+	}
+	while ((n = read_all(f, buf, sizeof(buf))) > 0) {
+		for (long i = 0; i < n; i++, at++) {
+			if (buf[i] != pattern(at)) {
+				sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
+				return 0;
+			}
+		}
+	}
+	sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
+	return n == 0 && at == size;
+}
+
+static void
+many_name(char *path, char *text, int i)
+{
+	const char *p = "/many/file000";
+	int j;
+
+	for (j = 0; p[j]; j++) {
+		path[j] = p[j];
+	}
+	path[j] = 0;
+	path[j - 1] = (char)('0' + i % 10);
+	path[j - 2] = (char)('0' + i / 10 % 10);
+	path[j - 3] = (char)('0' + i / 100);
+	for (j = 0; j < 7; j++) {
+		text[j] = path[6 + j];
+	}
+	text[7] = '\n';
+}
+
+/* Runs only on a real root filesystem; mockfs has no /etc. */
+static void
+filesystem_tests(long fd)
+{
+	static const char motd[] = "hello from HFS+\n";
+	char path[24], text[8], link[32];
+	long f, n, args[16];
+	int bad = 0, ok;
+
+	if (!file_is("/etc/motd", motd, sizeof(motd) - 1)) {
+		f = open_file("/etc/motd", O_RDONLY);
+		if (f == -2) {
+			print(fd, "init: no files on this root, skipping filesystem tests\n");
+			return;
+		}
+		report(fd, "init: open /etc/motd", f);
+	}
+	check(fd, "read a small file", file_is("/etc/motd", motd, sizeof(motd) - 1));
+	check(fd, "read a file in nested directories", file_is("/a/b/c/d/deep", "deep\n", 5));
+	n = sys(SYS_readlink, (u64)"/link", (u64)link, sizeof(link), 0, 0, 0, 0);
+	check(fd, "read a symbolic link", n == 9 && link[0] == '/' && link[8] == 'd');
+	check(fd, "open through the symbolic link", file_is("/link", motd, sizeof(motd) - 1));
+	check(fd, "missing file gives ENOENT", open_file("/nothing", O_RDONLY) == -2);
+	check(fd, "read a 1 MiB file", pattern_file_ok("/big.bin", BIG_SIZE));
+	for (int i = 0; i < MANY_FILES; i++) {
+		many_name(path, text, i);
+		bad += !file_is(path, text, sizeof(text));
+	}
+	check(fd, "read 300 files in one directory", bad == 0);
+	if (bad) {
+		report(fd, "init: files that failed", bad);
+	}
+	check(fd, "root starts read-only", open_file("/new", O_RDWR | O_CREAT) == -30);
+
+	for (int i = 0; i < 16; i++) {
+		args[i] = 0;
+	}
+	n = sys(SYS_mount, (u64)"hfs", (u64)"/", MNT_UPDATE, (u64)args, 0, 0, 0);
+	if (!check(fd, "remount read-write", n == 0)) {
+		report(fd, "init: mount", n);
+		return;
+	}
+	f = open_file("/new", O_RDWR | O_CREAT | O_TRUNC);
+	ok = f >= 0;
+	for (long at = 0; ok && at < 200000;) {
+		char buf[3000];
+		long len = 200000 - at < (long)sizeof(buf) ? 200000 - at : (long)sizeof(buf);
+
+		for (long i = 0; i < len; i++) {
+			buf[i] = pattern(at + i);
+		}
+		ok = sys(SYS_write, (u64)f, (u64)buf, (u64)len, 0, 0, 0, 0) == len;
+		at += len;
+	}
+	check(fd, "create and write a file", ok);
+	check(fd, "fsync", sys(SYS_fsync, (u64)f, 0, 0, 0, 0, 0, 0) == 0);
+	sys(SYS_close, (u64)f, 0, 0, 0, 0, 0, 0);
+	check(fd, "read the new file back", pattern_file_ok("/new", 200000));
+	check(fd, "make a directory", sys(SYS_mkdir, (u64)"/newdir", 0755, 0, 0, 0, 0, 0) == 0);
+	check(fd, "remove the directory", sys(SYS_rmdir, (u64)"/newdir", 0, 0, 0, 0, 0, 0) == 0);
+	check(fd, "delete the file", sys(SYS_unlink, (u64)"/new", 0, 0, 0, 0, 0, 0) == 0 &&
+	    open_file("/new", O_RDONLY) == -2);
+	check(fd, "old files still read correctly", pattern_file_ok("/big.bin", BIG_SIZE));
+}
+
 struct shared {
 	long fd;
 	volatile u32 done;
@@ -123,6 +306,7 @@ init_main(void)
 		sleep_seconds(1);
 		report(sh.fd, "init: slept, seconds", i);
 	}
+	filesystem_tests(sh.fd);
 	print(sh.fd, "init: all done, idling\n");
 	/* The kernel panics if process 1 exits. */
 	for (;;) {
