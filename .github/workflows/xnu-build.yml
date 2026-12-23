@@ -169,6 +169,9 @@ jobs:
             head -30 "$f" || true
           done
 
+      - name: HFS+ test images
+        run: bash tools/mk_hfs_image.sh out
+
       - name: Publish kernel as release asset
         if: success()
         env:
@@ -176,7 +179,7 @@ jobs:
         run: |
           gh release view xnu-4903-builds >/dev/null 2>&1 || \
             gh release create xnu-4903-builds -t "XNU 4903 builds" -n "CI-built kernels for local QEMU testing"
-          gh release upload xnu-4903-builds out/kernel.development.* --clobber
+          gh release upload xnu-4903-builds out/kernel.development.* out/hfs-test*.img --clobber
 
       - uses: actions/upload-artifact@v4
         if: always()
