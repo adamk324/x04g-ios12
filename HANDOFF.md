@@ -336,32 +336,39 @@ No known crash or hang. The kernel has nothing more to run.
 
 ## 12. Next step
 
-1. Write a storage driver, so the root can be larger than a RAM disk. The
-   pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM. QEMU's raspi3b
-   has an SD card; the clock needs MSDC eMMC, which is a different controller.
-   To make a test root meanwhile:
+The clock is the target, so work goes to its hardware. QEMU stays a test
+harness: no drivers for devices the clock does not have.
+
+1. Add an MT8167 machine config: GIC-400, generic timer, 8250 UART. XNU only
+   has BCM2837 today. See `docs/MT8167_PLATFORM.md`.
+2. Build the LK shim and boot the kernel on the clock from RAM with
+   `fastboot boot`, following the safety rules in section 14. The HFS+ test
+   root works as a RAM disk, so no storage driver is needed yet:
 
    ```
    gh release download xnu-4903-builds -D out --clobber -p "hfs-test*.img"
    python tools/set_init.py --image out/hfs-test.img --init out/init.macho --out out/hfs-root.img
    ```
 
-   then pass `out/hfs-root.img` as `--ramdisk`.
-2. Add a real clock. Patch 0022 announces `IORTC` without a driver, so the
-   calendar starts at zero.
-   Known crypto limits:
-   - AES-ECB/CTR, DES-CBC, RC4, Blowfish, CAST and XTS padding are NULL; no
-     kernel source uses them.
-   - ChaCha20-Poly1305 `incnonce` returns an error (unused, undocumented).
-   - Random numbers come from `read_random()`, which patch 0014 still backs
-     with the early-boot generator. It is seeded only from
-     `/chosen/random-seed` and is not safe with more than one CPU.
-     `register_and_init_prng()` must be solved before real use.
-   - AES is constant-time software, so it is slow.
-3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
-   way to release the secondaries. `ml_init_max_cpus(1)` must be raised then;
-   only its first call takes effect.
-4. Then the MT8167 machine config (GIC-400, 8250 UART) and the clock LK shim.
+3. Write a driver for the clock's eMMC (MSDC0, `0x11120000`), read-only at
+   first. The pruned iOS root is 3.3 GiB and the clock has 1 GiB of RAM, so
+   iOS files need it. It can only be tested on the clock.
+4. Add a real clock (RTC in the MT6392 PMIC). Patch 0022 announces `IORTC`
+   without a driver, so the calendar starts at zero.
+5. SMP: an `IOCPU` driver, `ml_processor_register()` and a way to release the
+   secondaries. `ml_init_max_cpus(1)` must be raised then; only its first call
+   takes effect.
+
+Known crypto limits:
+
+- AES-ECB/CTR, DES-CBC, RC4, Blowfish, CAST and XTS padding are NULL; no
+  kernel source uses them.
+- ChaCha20-Poly1305 `incnonce` returns an error (unused, undocumented).
+- Random numbers come from `read_random()`, which patch 0014 still backs
+  with the early-boot generator. It is seeded only from
+  `/chosen/random-seed` and is not safe with more than one CPU.
+  `register_and_init_prng()` must be solved before real use.
+- AES is constant-time software, so it is slow.
 
 ## 13. Tested vs assumed
 
