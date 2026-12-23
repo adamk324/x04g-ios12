@@ -50,7 +50,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       24 patches applied to XNU 4903 in order
+patches/xnu-4903/                       27 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -195,6 +195,9 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0022 platform-expert-register | `iokit/Kernel/X04GPlatformExpert.cpp`, `iokit/KernelConfigTables.cpp` | `IOSecureBSDRoot()` asserted because the platform expert was not registered; also ends the 30 s waits for `IORTC` and `IOBSD` |
 | 0023 mockfs-memdev-64bit | `bsd/sys/disk.h`, `bsd/miscfs/mockfs/mockfs.h` | 32-bit page numbers cut off the RAM disk's kernel address |
 | 0024 bcm2837-uart-macros | `pexpert/pexpert/arm64/BCM2837.h` | unparenthesised macros scaled PL011 offsets by 4: wrong registers, endless phantom input |
+| 0025 import-hfs-kext | `bsd/hfs/` (new) | unmodified kernel files from Apple's `hfs-407.30.1`; the release matching this XNU (407.200.4) was published without its kernel source |
+| 0026 builtin-hfs | `bsd/hfs/hfs_builtin*`, `bsd/conf/`, `bsd/kern/bsd_init.c` | build HFS+ into the kernel and register it after `vfsinit()`; per-file encryption and the original HFS format are off |
+| 0027 mockfs-require-macho | `bsd/miscfs/mockfs/mockfs_vfsops.c` | mockfs accepted any disk and is tried first, so HFS+ could never be root |
 
 ## 8. Project files changed and why
 
@@ -223,6 +226,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | `tools/qemu_pieboot.sh` | build pieboot, adapt `boot_args` to 256 bytes, bundle the kernel, run QEMU (not working yet) |
 | `tools/stub/stub.S`, `stub.bin` | AArch64 loader stub: PL011 marker, EL3→EL2→EL1 drop, jump to XNU; last 16 bytes are patched with `boot_args`/entry |
 | `tools/init/init.c`, `tools/mk_init.py` | first user program and the static Mach-O builder for it (clang and lld only) |
+| `tools/mk_hfs_image.sh`, `tools/set_init.py` | make HFS+ test volumes on a Mac (CI publishes them as `hfs-test*.img`), then put our program into one |
 | `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 
@@ -230,10 +234,11 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 24 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 27 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
 | `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
 | BearSSL (`bearssl.org`) | MIT | AES, DES, GHASH, ChaCha20, MD5, SHA-512 and RSA code (patch 0019, licence included) |
+| `apple-oss-distributions/hfs` | APSL-2.0 | `core/` and an encodings file from 407.30.1 (patch 0025) |
 | `dipa-studio/ios-sweet` | MIT | Architecture reference for XNU porting; its `qemu-sweet.py`/`mkadt.py` informed our QEMU/image tools. Its patches were **not** reused (only 1/81 applies to 4903) |
 | `blueberrypieos/pieboot` | BSD-2-Clause | Reference XNU bootloader; `qemu_pieboot.sh` builds it with a 256-byte `boot_args` adaptation. Not yet booting |
 | `mouseos/xnu_*` (Benesse A04BR3) | MIT (`LICENSE.port`) | Design reference for an MT8167 XNU shim/ADT; no code copied |
@@ -321,9 +326,16 @@ No known crash or hang. The kernel has nothing more to run.
 
 ## 12. Next step
 
-1. Decide how to hold a real root filesystem. mockfs serves one file. HFS+
-   and APFS are not part of XNU. Apple publishes HFS+ source separately; its
-   licence and fit with XNU 4903 have not been checked.
+1. Build patches 0025 to 0027 in CI and boot from HFS+ (not done yet):
+
+   ```
+   gh release download xnu-4903-builds -D out --clobber -p "hfs-test*.img"
+   python tools/set_init.py --image out/hfs-test.img --init out/init.macho --out out/hfs-root.img
+   ```
+
+   then pass `out/hfs-root.img` as `--ramdisk`. `tools/init/init.c` tests
+   reading, then remounts read-write and tests writing. The pruned iOS root is
+   3.3 GiB, too big for a RAM disk, so iOS files also need a storage driver.
 2. Add a real clock. Patch 0022 announces `IORTC` without a driver, so the
    calendar starts at zero.
    Known crypto limits:
@@ -354,7 +366,7 @@ No known crash or hang. The kernel has nothing more to run.
   tested by running the script locally.
 - That the kernel boots to `tools/init/init.c` from a RAM disk without a
   debugger: console output, system calls, timed sleeps and a second thread.
-- All 24 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- All 27 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - The crypto code of patch 0020 matches OpenSSL on thousands of random inputs
   per algorithm and exact arithmetic on Poly1305 edge cases, as an x86-64
@@ -365,6 +377,8 @@ No known crash or hang. The kernel has nothing more to run.
 
 **Assumed, not yet verified:**
 
+- That the HFS+ code (0025 to 0027) links and works. It compiles locally and
+  every symbol it needs exists, but it is a year older than this XNU.
 - That every algorithm in patch 0020 is right on arm64. Boot only exercises
   some of them there; the full comparison ran as an x86-64 build.
 - Most of the pthread code (0017, 0018). Registering, creating and ending one
