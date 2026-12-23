@@ -42,7 +42,6 @@ project directory for the feasibility analysis.
   and the missing crypto (0019, 0020). HFS+ works from
   a RAM disk, but there is no storage driver, so iOS files are out of reach.
 - On the clock the root is a RAM disk: there is no eMMC driver yet.
-- LK's "USB Transferring" text stays on top of the kernel's log.
 - No iOS userland has been run, only `tools/init/init.c`.
 
 ## 4. Repository layout
@@ -236,6 +235,13 @@ Three things matter on the clock that QEMU does not show:
   This is a precaution: it was added together with other changes and has not
   been shown to be needed.
 
+- LK leaves three full-screen display layers on, blended by alpha: the panel's
+  picture at `0x7f2c0000`, and its own at `0x7f437000` and `0x7f849000`, which
+  put its "USB Transferring" text on top of ours. The shim erases LK's two.
+  Turning those layers off in `OVL_SRC_CON` instead garbled the panel.
+- The display's registers need 32-bit reads: with 16-bit ones the shim erased
+  nothing. `tools/mk_x04g_regs.sh` builds an image that prints them on the panel.
+
 LK's limits, from its disassembly: it runs at `0x56000000`, unpacks at most
 200 MB, and puts its device tree at `0x54000000`.
 
@@ -321,6 +327,7 @@ shim that only paints the panel green, to test the shim without a kernel.
 | `tools/mk_hfs_image.sh`, `tools/set_init.py` | make HFS+ test volumes on a Mac (CI publishes them as `hfs-test*.img`), then put our program into one |
 | `tools/mk_x04g_boot.py`, `tools/stub/stub_x04g.S` | the clock's RAM-boot image and its shim (section 6.7) |
 | `tools/xnu_trace.py`, `tools/stub/trace.c` | draw early boot progress and exceptions on the panel (section 6.8) |
+| `tools/mk_x04g_regs.sh`, `tools/stub/x04g_regs.c` | print the display's registers on the panel (section 6.7) |
 | `tools/tests/crypto/` | build the kernel crypto code on the PC and compare it with OpenSSL (`run.sh <patched-xnu-tree>`) |
 | `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
 

@@ -19,6 +19,10 @@
 
 #define BLOB	0x40080000		// where LK puts this image
 #define FB	0x7f2c0000		// LK framebuffer (atag,videolfb on the clock)
+#define FB_SIZE	0x700000		// all of LK's framebuffer memory
+#ifndef OVL
+#define OVL	0x14007000		// display overlay engine (disp_ovl0)
+#endif
 #define FB_PX	(480 * 800)		// a8r8g8b8, measured on the device
 #define WDT	0x10007000		// MTK toprgu watchdog WDT_MODE
 #define WDT_DIS	0x22000000		// key 0x22, enable bit clear -> disabled
@@ -41,12 +45,12 @@ _start:
 
 	// XNU's start.s reads boot_args and builds its page tables with caches off,
 	// then turns them on. Write back and drop whatever LK left in the caches for
-	// the image, 1 MiB past boot_args (the page tables), and the panel.
+	// the image, 1 MiB past boot_args (the page tables), and the display memory.
 	ldr	x0, =BLOB
 	add	x1, x20, #0x100000
 	bl	flush
 	ldr	x0, =FB
-	add	x1, x0, #(FB_PX * 4) & 0xfff000
+	add	x1, x0, #FB_SIZE
 	bl	flush
 	ic	iallu
 	dsb	sy
@@ -108,6 +112,55 @@ paint:
 	b.ne	2b
 	dsb	sy
 
+	// LK shows its own messages on another display layer, on top of ours and
+	// blended by alpha. Erase its picture, which makes it transparent. Only
+	// read the display's registers: turning the layer off garbled the panel.
+	ldr	x0, =OVL
+	ldr	w1, [x0, #0x2c]			// OVL_SRC_CON: bit n enables layer n
+	ldr	x7, =FB
+	ldr	x8, =(FB + FB_PX * 4)		// other pictures are after the panel's
+	ldr	x9, =(FB + FB_SIZE)
+	mov	w2, #0				// is some layer showing the panel's picture?
+	mov	x3, #0				// n, first pass
+3:	lsr	w4, w1, w3
+	tbz	w4, #0, 4f
+	add	x5, x0, x3, lsl #5		// registers of layer n are 0x20 apart
+	ldr	w6, [x5, #0xf40]		// OVL_Ln_ADDR
+	cmp	x6, x7
+	ccmp	x6, x8, #2, hs
+	csinc	w2, w2, wzr, hs
+4:	add	x3, x3, #1
+	cmp	x3, #4
+	b.lo	3b
+	cbz	w2, 8f				// not the setup we know: touch nothing
+
+	mov	x3, #0				// second pass
+5:	lsr	w4, w1, w3
+	tbz	w4, #0, 7f
+	add	x5, x0, x3, lsl #5
+	ldr	w6, [x5, #0xf40]
+	// Whole registers only: 16-bit reads did not work on the clock.
+	ldr	w10, [x5, #0x38]		// OVL_Ln_SRC_SIZE: height << 16 | width
+	lsr	w10, w10, #16
+	ldr	w11, [x5, #0x44]		// OVL_Ln_PITCH: bytes per row in the low half
+	and	w11, w11, #0xffff
+	umaddl	x10, w10, w11, x6		// end of the picture
+	cmp	x6, x8
+	b.lo	7f				// the panel's own, or elsewhere in RAM
+	cmp	x10, x9
+	b.hi	7f				// not all in LK's framebuffer memory
+	orr	x11, x6, x10
+	tst	x11, #3
+	b.ne	7f
+6:	cmp	x6, x10
+	b.hs	7f
+	str	wzr, [x6], #4
+	b	6b
+7:	add	x3, x3, #1
+	cmp	x3, #4
+	b.lo	5b
+	dsb	sy
+8:
 	mov	x0, x20
 	br	x21
 
