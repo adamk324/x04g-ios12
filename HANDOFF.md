@@ -25,7 +25,7 @@ project directory for the feasibility analysis.
 | Item | State | Evidence |
 |---|---|---|
 | XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
-| Kernel boots in QEMU raspi3b | **Partially** | With patch 0016 it gets past `X04GPlatformExpert: started`, reaches `bsd_init` and panics in `pthread_init` (section 11) |
+| Kernel boots in QEMU raspi3b | **Partially** | Reaches network setup in `bsd_init`, then crashes in AES because no corecrypto functions are registered (section 11) |
 | PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
 | Platform expert | **Starts** | `X04GPlatformExpert: started` |
 | iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
@@ -37,7 +37,8 @@ project directory for the feasibility analysis.
 ## 3. What is not working
 
 - XNU does **not** finish booting. The hang after the platform expert is
-  fixed (patch 0016); it now panics in `pthread_init`.
+  fixed (patch 0016), and so is the `pthread_init` panic (0017, 0018). It now
+  crashes in `tcp_init` for lack of corecrypto.
 - No MT8167 machine config exists yet in XNU (only BCM2837).
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run.
@@ -71,7 +72,7 @@ gh workflow run xnu-build.yml \
   -f kernel_config=DEVELOPMENT \
   -f keep_going=false \
   -f qemu_test=false \
-  -f runner_label=macos-15
+  -f runner_label=macos-26
 ```
 
 The job:
@@ -231,7 +232,7 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | Direct EL3→EL1 `eret` | `Illegal exception return at EL3`; EL3→EL2→EL1 works |
 | XNU 4570 / iOS 11.4.1 build | Public makefiles support only X86_64/X86_64H; no ARM64 build path |
 | `macos-14` runner label | Job cancelled instantly (label unavailable) |
-| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue; `macos-15` works |
+| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue. `macos-15` works but once queued over 14 min; `macos-26` (Xcode 26.6) started at once and builds the kernel |
 | Actions artifact upload | Account storage quota exhausted; release assets used instead |
 | `timebase_validation=0` | Did not remove the current spin |
 | Many assym extractor variants | Fixed by patch 0003 + 0006 (numeric `.quad`) |
@@ -265,26 +266,35 @@ Evidence:
 - kernel built with patch 0016 (CI run `51384704176`): same result, with and
   without a debugger attached.
 
-### Current: pthread panic
+### Solved: pthread panic
 
-About 30 s after that point:
+`pthread_init` panicked with `pthread kernel extension not loaded`. Patches
+0017 and 0018 build Apple's pthread kext code into the kernel. Built in CI run
+`51390786419`; `pthread_init` now passes in QEMU, with and without a debugger.
+
+### Current: no corecrypto
+
+Shortly after `DLIL: running SUM16 self-tests ... PASSED`:
 
 ```
-panic: "pthread kernel extension not loaded (function table is NULL)."
-  bsd_init -> pthread_init -> panic
+panic: Kernel data abort, far 0x78
+  bsd_init -> domaininit -> in_dinit -> tcp_init -> aes_encrypt_key128
 ```
 
-The panic report prints on serial, then the kernel waits for a remote debugger.
+`g_crypto_funcs` is NULL. `0x78` is the offset of `ccaes_cbc_encrypt` in
+`struct crypto_functions` (`libkern/libkern/crypto/register_crypto.h`). The
+table is normally filled by the separate `corecrypto.kext` through
+`register_crypto_functions()`; nothing in the public tree calls it.
 
 ## 12. Next step
 
-1. Build patches 0017 and 0018 in CI and boot the result. They register
-   Apple's pthread code from `pthread_init()`. So far they have only been
-   compiled locally with clang, using empty stand-ins for generated headers;
-   every imported symbol was checked against the last CI kernel.
-   Watch for kext export aliases when linking kext code into the kernel:
-   `vm_fault`, `mach_vm_map` and `mach_vm_allocate` are `*_external` inside it
-   (`config/*.exports`).
+1. Provide the crypto function table: digests, HMAC, AES modes, DES, RC4,
+   ChaCha20-Poly1305, RNG and RSA. Check the licence first: Apple's published
+   corecrypto source has its own licence, not the APSL, and this repository
+   is public. The alternative is permissively licensed code behind the same
+   interface. `register_and_init_prng()` (patch 0014) is a related gap.
+   When linking kext code into the kernel, check `config/*.exports` aliases:
+   `vm_fault`, `mach_vm_map` and `mach_vm_allocate` are `*_external` inside it.
 2. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
    for an `IORTC` resource, and this port has no RTC driver.
 3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
@@ -299,9 +309,9 @@ The panic report prints on serial, then the kernel waits for a remote debugger.
 - XNU 4903 builds for ARM64/BCM2837; the kernel binary exists.
 - The kernel runs in QEMU, prints to the PL011 console, and starts the
   platform expert.
-- The hang's cause, and that a CI-built kernel with patch 0016 boots past it to
-  the `pthread_init` panic.
-- The workflow applies all 16 patches on GitHub. The failure path was only
+- The hang's cause, and that a CI-built kernel with patch 0016 boots past it.
+- That `pthread_init` passes with patches 0017 and 0018.
+- The workflow applies all 18 patches on GitHub. The failure path was only
   tested by running the script locally.
 - All 18 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
@@ -311,8 +321,8 @@ The panic report prints on serial, then the kernel waits for a remote debugger.
 
 **Assumed, not yet verified:**
 
-- That patches 0017 and 0018 link, get past `pthread_init`, and work for real
-  user threads (no userland has run).
+- That the pthread code (0017, 0018) works for real user threads. Only
+  `pthread_init` has run; there is no userland yet.
 - That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
   a8r8g8b8 (from the device tree only; must be verified against the backup
   and stock LK).
