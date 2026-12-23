@@ -28,6 +28,17 @@ _start:
 	str	w4, [x1, #0x0]		// DR
 	b	1b
 2:
+	// heartbeat: one dot ~every second so the window visibly stays alive
+	movz	x6, #0x20, lsl #16
+3:
+	subs	x6, x6, #1
+	b.ne	3b
+4:
+	ldr	w5, [x1, #0x18]
+	tst	w5, #0x20
+	b.ne	4b
+	mov	w4, #'.'
+	str	w4, [x1, #0x0]
 	b	2b
 msg:
 	.asciz	"PL011 HELLO\r\n"

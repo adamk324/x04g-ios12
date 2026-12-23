@@ -1,0 +1,281 @@
+# HANDOFF — X04G iOS 12 bring-up
+
+Date: 2026-12-23
+Repo: https://github.com/adamk324/x04g-ios12 (public)
+Local: `C:\Users\adamk\tests\x04g-ios12`
+
+## 1. Goal
+
+Bring an Apple-derived system up on the Xiaomi Mi Smart Clock X04G
+(MediaTek MT8167, 4× Cortex-A35, 1 GiB RAM, 4 GB eMMC, 800×480 panel).
+
+- Target userland: iOS 12.5.x arm64 (last iOS supporting 1 GiB devices).
+- Target kernel: source-built XNU 4903 (Darwin 18 / iOS 12 generation),
+  not an Apple kernelcache.
+- Target UI (user's stated goal): iOS UI on the panel, working Settings and
+  a working browser.
+- The clock is the target. QEMU is only the bring-up/validation harness.
+
+This is not a UI recreation and not a genuine iOS install under Apple's
+security model; see `x04g-ios-port/FEASIBILITY_REPORT.md` in the previous
+project directory for the feasibility analysis.
+
+## 2. What works now (tested)
+
+| Item | State | Evidence |
+|---|---|---|
+| XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
+| Kernel boots in QEMU raspi3b | **Partially** | Serial console prints kernel startup until `X04GPlatformExpert: started`, then spins |
+| PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
+| Platform expert | **Starts** | `X04GPlatformExpert: started` |
+| iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
+| Root pruning | **Works** | Pruned copy measured at 3.3 GiB |
+| Local QEMU on the user's PC | **Works** | QEMU 11.2; bare-metal PL011 test prints `PL011 HELLO` |
+| GDB stub debugging | **Works** | Hardware breakpoint at `_panic` VA returns x0–x3 |
+| LK boot chain facts | Documented | From `X04G_LINUX` analysis of this unit's LK |
+
+## 3. What is not working
+
+- XNU does **not** finish booting. It spins after the platform expert starts.
+- No MT8167 machine config exists yet in XNU (only BCM2837).
+- No clock bootloader/shim has been built in this project yet.
+- No iOS userland has been run.
+- No framebuffer debugging path is implemented yet.
+
+## 4. Repository layout
+
+```
+.github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
+.github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
+patches/xnu-4903/                       15 patches applied to XNU 4903 in order
+tools/                                  IPSW, QEMU, loader and debugging tools
+docs/                                   plan, platform notes, measurements, log
+HANDOFF.md                              this file
+```
+
+Reference clones (gitignored, not part of the repo): `ios-sweet/`,
+`xnu-4903/`, `xnu-4570/`, `pieboot/`.
+
+## 5. How to build the kernel
+
+CI does it; there is no local macOS toolchain on this PC.
+
+Workflow: `.github/workflows/xnu-build.yml`, dispatched with:
+
+```
+gh workflow run xnu-build.yml \
+  -f xnu_ref=xnu-4903.221.2 \
+  -f patch_dir=patches/xnu-4903 \
+  -f machine_config=BCM2837 \
+  -f kernel_config=DEVELOPMENT \
+  -f keep_going=false \
+  -f qemu_test=false \
+  -f runner_label=macos-15
+```
+
+The job:
+
+1. clones `apple-oss-distributions/xnu` at the requested ref;
+2. applies every patch in `patch_dir` that applies cleanly;
+3. links the KDK into the SDK (`$SDKROOT/usr/local/{include,lib}/kernel`);
+4. installs bison;
+5. runs:
+
+```
+make BUILD_WERROR=0 BUILD_LTO=0 CWARNFLAGS=-w CXXWARNFLAGS=-w \
+     ARCH_CONFIGS=ARM64 KERNEL_CONFIGS=DEVELOPMENT \
+     MACHINE_CONFIGS=BCM2837 SDKROOT=$(xcrun --show-sdk-path) \
+     -j$(sysctl -n hw.ncpu)
+```
+
+with `CTFCONVERT/CTFMERGE/CTFINSERT=/usr/bin/true`,
+`EMBEDDED_DEVICE_MAP=/usr/bin/true` and
+`ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64`.
+
+The built kernel is published as a release asset in `xnu-4903-builds`
+(Actions artifact quota on the account is exhausted).
+
+## 6. How to run it in QEMU
+
+### 6.1 Get the kernel
+
+```
+gh release download xnu-4903-builds -D out --clobber -p "kernel.development.bcm2837*"
+```
+
+### 6.2 Build the QEMU image
+
+```
+python tools/xnu4903_image.py \
+  --kernel out/kernel.development.bcm2837.unstripped \
+  --out out/qemu \
+  --cmdline "debug=0x8 serial=3 keepsyms=1 -noprogress pl011=1 cpu-factor=100"
+```
+
+This parses the Mach-O, places it at phys 0x10000000, builds the ADT and the
+XNU 4903 `boot_args`, and writes `out/qemu/ram.bin`, `out/qemu/stub.bin` and
+`out/qemu/run.txt`.
+
+### 6.3 Run
+
+The generated command (QEMU 11.2 on Windows):
+
+```
+qemu-system-aarch64 -M raspi3b -cpu cortex-a53 -smp 4 -m 1G -display none \
+  -serial file:serial0.txt \
+  -device loader,file=out/qemu/stub.bin,addr=0x80000,force-raw=on \
+  -device loader,file=out/qemu/ram.bin,addr=0x10000000,force-raw=on \
+  -device loader,addr=0x80000,cpu-num=0 -no-reboot
+```
+
+Visible console (PowerShell, opens a window on the user's screen):
+
+```
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\tools\run_qemu_visible.ps1 -Bin out\qemu\stub.bin -RamBin out\qemu\ram.bin
+```
+
+### 6.4 Rebuild the loader stub (only if `tools/stub/stub.S` changes)
+
+```
+zig cc --target=aarch64-freestanding -nostdlib -o out/stub.elf tools/stub/stub.S
+llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
+```
+
+## 7. Kernel patches (patches/xnu-4903/, applied in order)
+
+| Patch | File(s) | Why |
+|---|---|---|
+| 0001 bsd-makekdebugevents-python3 | `bsd/kern/makekdebugevents.py` | XNU 4903 script has a Python 2 shebang and syntax; modern macOS has no `python` |
+| 0002 bcm2837-kpc-counter-counts | `pexpert/pexpert/arm64/board_config.h` | BCM2837 block lacked `CORE_NCTRS`/`UNCORE_NCTRS`; 52 compile errors |
+| 0003 assym-awk-extractor | `osfmk/conf/Makefile.template` | the 2018 `sed` assumed a strict two-line `.ascii` format; modern clang emits `.byte`/`.short` and one-line forms |
+| 0004 mach-msg-destroy-stub | `osfmk/mach/message.h` | `mach_msg_destroy_from_kernel` is supplied by a closed Apple component; no-op macro for bring-up (leaks port rights) |
+| 0005 open-firehose-support | `EXTERNAL_HEADERS/os/firehose_buffer_private.h`, `libkern/os/log.c`, `makedefs/MakeInc.def` | `os_log` needs libdispatch's private firehose header and closed `libfirehose_kernel`; vendor the header and stub the symbols |
+| 0006 genassym-numeric-quad | `osfmk/arm64/genassym.c` | clang renders `.ascii "4"` as `.byte 52` (ASCII code); emit the numeric value with `.quad` instead |
+| 0007 blocks-runtime-standard | `libkern/conf/files` | Blocks runtime was `optional config_blocks`, not selected; link failed on `__Block_copy`, `__NSConcreteStackBlock` |
+| 0008 lldbmacros-python3 | `tools/lldbmacros/core/syntax_checker.py` | Python 2 syntax; `/dev/null` cfile rejected by Python 3.15; use `compile()` |
+| 0009 lldbmacros-check-nonfatal | `makedefs/MakeInc.rule` | remaining LLDB macros are Python 2 debugger aids; do not gate the kernel build on them |
+| 0010 bcm2837-pl011-console | `pexpert/arm/pe_serial.c` | BCM2837 console only had the mini-UART; QEMU captures the PL011. Adds `pl011=1` |
+| 0011 bcm2837-cortex-a53 | `makedefs/MakeInc.def` | no `-mcpu`; clang emitted ARMv8.x instructions the Cortex-A53 cannot execute |
+| 0012 early-random-state-size | `osfmk/prng/random.h` | `EARLY_RANDOM_STATE_STATIC_SIZE` 264 was too small for this corecrypto config; assert in `early_random` |
+| 0013 minimal-platform-expert | `iokit/Kernel/X04GPlatformExpert.cpp` (new), `iokit/KernelConfigTables.cpp`, `iokit/conf/files` | concrete iOS platform kext is closed; `IODTPlatformExpert` is abstract. Adds a minimal subclass and replaces the panic fallback |
+| 0014 read-random-early-fallback | `osfmk/prng/prng_random.c` | `register_and_init_prng()` is a closed-platform function never called in the public tree; `read_random` locked a NULL mutex |
+| 0015 bcm2837-cntfrq | `pexpert/arm/pe_identify_machine.c` | hardcoded 1 MHz timebase while `CNTPCT_EL0` runs at 62.5 MHz (QEMU) / 19.2 MHz (Pi); read `CNTFRQ_EL0` |
+
+## 8. Project files changed and why
+
+| File | Purpose |
+|---|---|
+| `.github/workflows/xnu-build.yml` | macOS CI build of XNU 4903 with patch queue, KDK support, QEMU test switch, release-asset publishing |
+| `.github/workflows/ios12-inventory.yml` | downloads the iOS 12 root DMG on a macOS runner, mounts it with `hdiutil`, measures sizes, runs the pruning script |
+| `.gitignore` | keeps reference clones, `out/`, logs and serial captures out of git |
+| `README.md` | project overview and key findings |
+| `docs/IOS12_PORT_PLAN.md` | staged plan, UI-first target, QEMU harness, two bootloader front ends, clock framebuffer debugging requirements |
+| `docs/MT8167_PLATFORM.md` | design notes for an MT8167 machine config: ADT requirements, GIC-400, timer, UART, files to touch |
+| `docs/VERSION_COMPARISON.md` | measured iOS 7–12 root sizes, pruning budget, 11.4.1 assessment |
+| `docs/BRINGUP_LOG.md` | running log of every build/boot fix and the current blocker |
+| `tools/ipsw_probe.py` | read an IPSW ZIP directory over HTTP Range; BuildManifest; DMG/kernelcache identification |
+| `tools/dmg_preview.py` | parse UDIF `koly`/`mish`, reconstruct a DMG partition prefix, identify APFS/HFS+ |
+| `tools/ipsw_download.py` | stream one IPSW entry over HTTP Range |
+| `tools/ci_errors.py` | summarize compiler errors from a failed Actions run; saves the raw log |
+| `tools/xnu4903_image.py` | Mach-O parser, ADT builder, XNU 4903 `boot_args`, QEMU image generator |
+| `tools/qemu_gdb.py` | minimal GDB-RSP client for QEMU: breakpoints, registers, memory strings |
+| `tools/qmp_regs.py` | QMP register/memory queries |
+| `tools/mk_pi_image.py` | wrap a raw AArch64 binary in the Linux arm64 Image header |
+| `tools/run_qemu_visible.ps1` | launch QEMU in a visible console with serial on stdio; optional RAM image |
+| `tools/prune_ios12.sh` | copy the iOS root into a sparse HFS+ image, excluding languages/fonts/assets/apps; measure |
+| `tools/qemu_pieboot.sh` | build pieboot, adapt `boot_args` to 256 bytes, bundle the kernel, run QEMU (not working yet) |
+| `tools/stub/stub.S`, `stub.bin` | AArch64 loader stub: PL011 marker, EL3→EL2→EL1 drop, jump to XNU; last 16 bytes are patched with `boot_args`/entry |
+| `tools/tests/hello.s`, `hello_pl011.S` | bare-metal UART tests (AUX mini-UART and PL011) |
+
+## 9. Code and information from other projects
+
+| Project | License | How used |
+|---|---|---|
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 15 patches are the changes |
+| `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
+| `dipa-studio/ios-sweet` | MIT | Architecture reference for XNU porting; its `qemu-sweet.py`/`mkadt.py` informed our QEMU/image tools. Its patches were **not** reused (only 1/81 applies to 4903) |
+| `blueberrypieos/pieboot` | BSD-2-Clause | Reference XNU bootloader; `qemu_pieboot.sh` builds it with a 256-byte `boot_args` adaptation. Not yet booting |
+| `mouseos/xnu_*` (Benesse A04BR3) | MIT (`LICENSE.port`) | Design reference for an MT8167 XNU shim/ADT; no code copied |
+| `lscorcia/linux` | GPL-2.0 | X04G device tree and driver facts as hardware reference; no code copied into XNU |
+| `adamk324/X04G_LINUX` | user's own | Hardware and boot-chain facts from this unit |
+| `Informatic/xiaomi-x04g-research`, `octathorp/x04g_tools`, `bkerler/mtkclient` | their own | Teardown, unlock and tooling documentation |
+
+## 10. What was tried and failed
+
+| Attempt | Result |
+|---|---|
+| pieboot as QEMU loader (raspi3b and virt) | No serial output; pieboot spins in its UART wait loop |
+| AUX mini-UART output under QEMU raspi3b | Not connected to `-serial`; PL011 is the captured UART |
+| Direct EL3→EL1 `eret` | `Illegal exception return at EL3`; EL3→EL2→EL1 works |
+| XNU 4570 / iOS 11.4.1 build | Public makefiles support only X86_64/X86_64H; no ARM64 build path |
+| `macos-14` runner label | Job cancelled instantly (label unavailable) |
+| `macos-latest` runners | Two jobs cancelled after exactly 15 min in queue; `macos-15` works |
+| Actions artifact upload | Account storage quota exhausted; release assets used instead |
+| `timebase_validation=0` | Did not remove the current spin |
+| Many assym extractor variants | Fixed by patch 0003 + 0006 (numeric `.quad`) |
+| CTF tools (`ctfconvert`/`ctfmerge`) | Removed from modern Xcode; stubbed to `/usr/bin/true` |
+
+## 11. Current error
+
+Serial output stops after:
+
+```
+X04GPlatformExpert: started
+```
+
+CPU 0 spins with PC in `ml_get_timebase` (`CNTPCT_EL0` read). The frame chain is:
+
+```
+Call_continuation -> thread_terminate -> thread_apc_ast -> mach_absolute_time
+```
+
+The 10-attempt monotonic CAS loop in `mach_absolute_time` is unrolled and
+bounded, so the spin is in its caller. A 180-second run produced no new
+serial output (1659 bytes total), so it is not TCG slowness.
+
+## 12. Next step
+
+Scheduler/SMP bring-up on a non-Apple platform:
+
+1. Determine why `thread_terminate`/APC processing spins. It may be waiting
+   for secondary CPUs that XNU expects to start, while QEMU's secondaries
+   are parked at EL3.
+2. Options: a single-CPU XNU configuration, a proper secondary-CPU parking
+   and release mechanism (PSCI or spin table), or the boot CPU driver for
+   BCM2837/MT8167.
+3. Then continue toward the MT8167 machine config (GIC-400, 8250 UART) and
+   the clock LK shim.
+
+## 13. Tested vs assumed
+
+**Tested in this environment:**
+
+- XNU 4903 builds for ARM64/BCM2837; the kernel binary exists.
+- The kernel runs in QEMU, prints to the PL011 console, and starts the
+  platform expert.
+- The spin location and call chain above.
+- iOS 12.5.8 root DMG is unencrypted APFS; 4.1 GiB used; pruned copy 3.3 GiB.
+- IPSW root sizes for iOS 7–12.
+- QEMU raspi3b executes bare-metal AArch64 and captures PL011 output.
+
+**Assumed, not yet verified:**
+
+- That the spin is caused by SMP/secondary-CPU expectations (hypothesis).
+- That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
+  a8r8g8b8 (from the device tree only; must be verified against the backup
+  and stock LK).
+- That the pruned 3.3 GiB root leaves a usable data volume.
+- That these XNU patches will behave on real MT8167 hardware.
+- The exact MT8167 variant (`MT8167A` is a teardown claim).
+- The stock Android userland ABI (unmeasured; likely 32-bit).
+- The true filesystem type of the mounted iOS root volume (the UDIF
+  partition is APFS; the mount showed HFS+ metadata).
+
+## 14. Safety
+
+- Clock boot work must start with a full verified mtkclient backup (all GPT
+  partitions plus eMMC boot1) and a rehearsed restore.
+- Use `fastboot boot` RAM boots first; keep stock `boot`/`recovery`.
+- Never write LK, preloader or TEE without a verified backup and recovery
+  path.
