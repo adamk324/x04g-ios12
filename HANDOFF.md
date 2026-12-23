@@ -48,7 +48,7 @@ project directory for the feasibility analysis.
 ```
 .github/workflows/xnu-build.yml         build XNU 4903 + optional QEMU test
 .github/workflows/ios12-inventory.yml   mount/measure/prune the iOS 12 root
-patches/xnu-4903/                       16 patches applied to XNU 4903 in order
+patches/xnu-4903/                       18 patches applied to XNU 4903 in order
 tools/                                  IPSW, QEMU, loader and debugging tools
 docs/                                   plan, platform notes, measurements, log
 HANDOFF.md                              this file
@@ -177,6 +177,8 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 | 0014 read-random-early-fallback | `osfmk/prng/prng_random.c` | `register_and_init_prng()` is a closed-platform function never called in the public tree; `read_random` locked a NULL mutex |
 | 0015 bcm2837-cntfrq | `pexpert/arm/pe_identify_machine.c` | hardcoded 1 MHz timebase while `CNTPCT_EL0` runs at 62.5 MHz (QEMU) / 19.2 MHz (Pi); read `CNTFRQ_EL0` |
 | 0016 platform-expert-max-cpus | `iokit/Kernel/X04GPlatformExpert.cpp` | `ml_get_max_cpus()` blocks the boot thread forever unless a closed platform kext causes `ml_init_max_cpus()`; call it with 1 (boot CPU only) |
+| 0017 import-libpthread-kext | `bsd/pthread/kext/` (new) | unmodified kernel files from Apple's `libpthread-330.220.2`, the release matching XNU 4903.221.2; `pthread.kext` is a separate project |
+| 0018 builtin-pthread | `bsd/pthread/kext/`, `bsd/pthread/pthread_shims.c`, `bsd/conf/files` | build that code into the kernel and register it from `pthread_init()` |
 
 ## 8. Project files changed and why
 
@@ -210,8 +212,9 @@ llvm-objcopy -O binary out/stub.elf tools/stub/stub.bin
 
 | Project | License | How used |
 |---|---|---|
-| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 16 patches are the changes |
+| `apple-oss-distributions/xnu` | APSL-2.0 | Kernel source; our 18 patches are the changes |
 | `swiftlang/swift-corelibs-libdispatch` | Apache-2.0 | `os/firehose_buffer_private.h` subset vendored in patch 0005 (license retained) |
+| `apple-oss-distributions/libpthread` | APSL-2.0 | `kern/` from 330.220.2 (patch 0017); arm64 thread register setup from 416.100.3 (patch 0018), which 330.220.2 omits |
 | `dipa-studio/ios-sweet` | MIT | Architecture reference for XNU porting; its `qemu-sweet.py`/`mkadt.py` informed our QEMU/image tools. Its patches were **not** reused (only 1/81 applies to 4903) |
 | `blueberrypieos/pieboot` | BSD-2-Clause | Reference XNU bootloader; `qemu_pieboot.sh` builds it with a 256-byte `boot_args` adaptation. Not yet booting |
 | `mouseos/xnu_*` (Benesse A04BR3) | MIT (`LICENSE.port`) | Design reference for an MT8167 XNU shim/ADT; no code copied |
@@ -275,10 +278,13 @@ The panic report prints on serial, then the kernel waits for a remote debugger.
 
 ## 12. Next step
 
-1. Provide the pthread function table. It is normally registered by the
-   separate `pthread.kext` through `pthread_kext_register()`. Apple publishes
-   `libpthread` source with a `kern/` directory; check that a version matching
-   XNU 4903 fits before considering stubs.
+1. Build patches 0017 and 0018 in CI and boot the result. They register
+   Apple's pthread code from `pthread_init()`. So far they have only been
+   compiled locally with clang, using empty stand-ins for generated headers;
+   every imported symbol was checked against the last CI kernel.
+   Watch for kext export aliases when linking kext code into the kernel:
+   `vm_fault`, `mach_vm_map` and `mach_vm_allocate` are `*_external` inside it
+   (`config/*.exports`).
 2. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
    for an `IORTC` resource, and this port has no RTC driver.
 3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
@@ -297,7 +303,7 @@ The panic report prints on serial, then the kernel waits for a remote debugger.
   the `pthread_init` panic.
 - The workflow applies all 16 patches on GitHub. The failure path was only
   tested by running the script locally.
-- All 16 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
+- All 18 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - iOS 12.5.8 root DMG is unencrypted APFS; 4.1 GiB used; pruned copy 3.3 GiB.
 - IPSW root sizes for iOS 7–12.
@@ -305,6 +311,8 @@ The panic report prints on serial, then the kernel waits for a remote debugger.
 
 **Assumed, not yet verified:**
 
+- That patches 0017 and 0018 link, get past `pthread_init`, and work for real
+  user threads (no userland has run).
 - That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
   a8r8g8b8 (from the device tree only; must be verified against the backup
   and stock LK).
