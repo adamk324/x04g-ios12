@@ -25,7 +25,7 @@ project directory for the feasibility analysis.
 | Item | State | Evidence |
 |---|---|---|
 | XNU 4903 ARM64 build | **Works** | CI green; `kernel.development.bcm2837` 9,570,424 B stripped |
-| Kernel boots in QEMU raspi3b | **Partially** | Published kernel hangs after `X04GPlatformExpert: started`. With patch 0016 emulated in the debugger it reaches `bsd_init` and panics in `pthread_init` (section 11) |
+| Kernel boots in QEMU raspi3b | **Partially** | With patch 0016 it gets past `X04GPlatformExpert: started`, reaches `bsd_init` and panics in `pthread_init` (section 11) |
 | PL011 console in XNU | **Works** | `pl011=1` boot arg; kernel text visible on QEMU serial |
 | Platform expert | **Starts** | `X04GPlatformExpert: started` |
 | iOS 12 root extraction | **Works** | Root DMG is unencrypted APFS; mounted on macOS runner; 4.1 GiB used |
@@ -37,8 +37,7 @@ project directory for the feasibility analysis.
 ## 3. What is not working
 
 - XNU does **not** finish booting. The hang after the platform expert is
-  diagnosed and patched (0016), but that patch has not been built in CI yet.
-  The next stop is a panic in `pthread_init`.
+  fixed (patch 0016); it now panics in `pthread_init`.
 - No MT8167 machine config exists yet in XNU (only BCM2837).
 - No clock bootloader/shim has been built in this project yet.
 - No iOS userland has been run.
@@ -255,11 +254,13 @@ public caller of that is `IOCPUInterruptController::initCPUInterruptController()
 which the closed platform kext drives. Patch 0016 calls `ml_init_max_cpus(1)`
 from `X04GPlatformExpert::start()`.
 
-Evidence, using the kernel built before patch 0016:
+Evidence:
 
-- untouched boot: `ml_init_max_cpus` is not reached in 30 s;
-- same boot with the debugger making the patch's call at the patch's call
-  site: the hang is gone and `bsd_init` runs.
+- old kernel, untouched: `ml_init_max_cpus` is not reached in 30 s;
+- old kernel, with the debugger making the patch's call at the patch's call
+  site: the hang is gone and `bsd_init` runs;
+- kernel built with patch 0016 (CI run `51384704176`): same result, with and
+  without a debugger attached.
 
 ### Current: pthread panic
 
@@ -270,22 +271,20 @@ panic: "pthread kernel extension not loaded (function table is NULL)."
   bsd_init -> pthread_init -> panic
 ```
 
-The last serial line is `mbinit: done [...]`. The panic text itself did not
-appear on serial; it was read from `x0` at a breakpoint on `_panic`.
+The panic report prints on serial, then the kernel waits for a remote debugger.
 
 ## 12. Next step
 
-1. Build with patch 0016 in CI and boot it (section 13: not done yet).
-2. Provide the pthread function table. It is normally registered by the
+1. Provide the pthread function table. It is normally registered by the
    separate `pthread.kext` through `pthread_kext_register()`. Apple publishes
    `libpthread` source with a `kern/` directory; check that a version matching
    XNU 4903 fits before considering stubs.
-3. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
+2. Likely cause of the 30 s delay: `IOKitInitializeTime()` waits up to 30 s
    for an `IORTC` resource, and this port has no RTC driver.
-4. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
+3. SMP is separate work: an `IOCPU` driver, `ml_processor_register()` and a
    way to release the secondaries. `ml_init_max_cpus(1)` must be raised then;
    only its first call takes effect.
-5. Then the MT8167 machine config (GIC-400, 8250 UART) and the clock LK shim.
+4. Then the MT8167 machine config (GIC-400, 8250 UART) and the clock LK shim.
 
 ## 13. Tested vs assumed
 
@@ -294,8 +293,10 @@ appear on serial; it was read from `x0` at a breakpoint on `_panic`.
 - XNU 4903 builds for ARM64/BCM2837; the kernel binary exists.
 - The kernel runs in QEMU, prints to the PL011 console, and starts the
   platform expert.
-- The hang's cause, and that patch 0016's call removes it (made from the
-  debugger in the old kernel).
+- The hang's cause, and that a CI-built kernel with patch 0016 boots past it to
+  the `pthread_init` panic.
+- The workflow applies all 16 patches on GitHub. The failure path was only
+  tested by running the script locally.
 - All 16 patches apply to a clean `xnu-4903.221.2`; `tools/apply_patches.sh`
   fails on a stale patch and on an empty directory.
 - iOS 12.5.8 root DMG is unencrypted APFS; 4.1 GiB used; pruned copy 3.3 GiB.
@@ -304,10 +305,6 @@ appear on serial; it was read from `x0` at a breakpoint on `_panic`.
 
 **Assumed, not yet verified:**
 
-- That a CI-built kernel with patch 0016 boots as far as the debugger
-  emulation. The patched file only passed a local clang type check, with empty
-  stand-ins for generated headers.
-- That the updated workflow runs on GitHub; only its script was run locally.
 - That the X04G framebuffer is `0x7f1c0000`, 480×800, stride 480×4,
   a8r8g8b8 (from the device tree only; must be verified against the backup
   and stock LK).
